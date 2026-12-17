@@ -23,3 +23,4 @@ npm i
 npm run dev
 ```
 "# rgs" 
+"# rgs-1" 
