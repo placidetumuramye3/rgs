@@ -1,300 +1,163 @@
-import { pool } from '../config/db.js';
+import { collection, nextId, writeAudit } from '../config/mongo-store.js';
 import { verifyStudentCode } from './results.controller.js';
 
 const invalidCredentials = { message: 'The student code or PIN is incorrect.' };
-
-function parseLocalDateTime(value) {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) return null;
-  const date = new Date(`${value}:00Z`);
-  if (Number.isNaN(date.valueOf())) return null;
-  return value.replace('T', ' ') + ':00';
-}
+const n = (value) => Number(value);
+const one = (name, id) => collection(name).findOne({ id: n(id) });
+const dateValue = (value) => value instanceof Date ? value : new Date(value);
 
 async function linkedStudent(userId) {
-  const [rows] = await pool.execute('SELECT student_id AS id FROM student_account_links WHERE user_id = ? LIMIT 1', [userId]);
-  return rows[0] ?? null;
+  const link = await collection('student_account_links').findOne({ user_id: n(userId) });
+  return link ? { id: link.student_id } : null;
 }
 
 async function eligibleMarks(studentId) {
-  const [rows] = await pool.execute(
-    `SELECT m.id AS markId, ex.id AS examinationId, ex.name AS examination,
-            t.name AS termName, ay.name AS academicYear, c.name AS className,
-            sub.name AS subject, m.score, es.max_marks AS maxMarks,
-            w.opens_at AS opensAt, w.closes_at AS closesAt
-       FROM marks m
-       INNER JOIN student_enrollments e ON e.id = m.student_enrollment_id AND e.student_id = m.student_id
-       INNER JOIN examinations ex ON ex.id = (
-         SELECT es2.examination_id FROM exam_subjects es2 WHERE es2.id = m.exam_subject_id
-       )
-       INNER JOIN exam_subjects es ON es.id = m.exam_subject_id
-       INNER JOIN terms t ON t.id = ex.term_id
-       INNER JOIN academic_years ay ON ay.id = t.academic_year_id
-       INNER JOIN class_subjects cs ON cs.id = es.class_subject_id AND cs.class_id = e.class_id AND cs.academic_year_id = e.academic_year_id
-       INNER JOIN subjects sub ON sub.id = cs.subject_id
-       INNER JOIN classes c ON c.id = e.class_id
-       INNER JOIN class_term_publications p ON p.class_id = e.class_id AND p.term_id = t.id AND p.status = 'published'
-       INNER JOIN mark_appeal_windows w ON w.examination_id = ex.id AND NOW() BETWEEN w.opens_at AND w.closes_at
-       INNER JOIN staff st ON st.id = cs.teacher_staff_id AND st.status = 'active'
-      WHERE e.student_id = ? AND e.status IN ('active','completed')
-        AND NOT EXISTS (SELECT 1 FROM mark_appeals ma WHERE ma.mark_id = m.id)
-      ORDER BY ay.start_date DESC, t.start_date DESC, ex.start_date, sub.name`,
-    [studentId]
-  );
-  return rows.map((row) => ({
-    ...row,
-    score: Number(row.score),
-    maxMarks: Number(row.maxMarks),
-  }));
+  const now = new Date();
+  const [enrollments, marks, windows] = await Promise.all([
+    collection('student_enrollments').find({ student_id: n(studentId), status: { $in: ['active', 'completed'] } }).toArray(),
+    collection('marks').find({ student_id: n(studentId) }).toArray(),
+    collection('mark_appeal_windows').find({}).toArray(),
+  ]);
+  const enrollmentById = new Map(enrollments.map((row) => [row.id, row]));
+  const used = new Set((await collection('mark_appeals').find({ student_id: n(studentId) }).toArray()).map((row) => row.mark_id));
+  const output = [];
+  for (const mark of marks) {
+    if (used.has(mark.id)) continue;
+    const enrollment = enrollmentById.get(mark.student_enrollment_id) ?? enrollments.find((row) => row.student_id === mark.student_id);
+    if (!enrollment) continue;
+    const examSubject = await one('exam_subjects', mark.exam_subject_id);
+    const exam = examSubject && await one('examinations', examSubject.examination_id);
+    const term = exam && await one('terms', exam.term_id);
+    const publication = term && await collection('class_term_publications').findOne({ class_id: enrollment.class_id, term_id: term.id, status: 'published' });
+    const window = windows.find((row) => row.examination_id === exam?.id && dateValue(row.opens_at) <= now && dateValue(row.closes_at) >= now);
+    const classSubject = examSubject && await one('class_subjects', examSubject.class_subject_id);
+    const teacher = classSubject && await one('staff', classSubject.teacher_staff_id);
+    if (!publication || !window || !teacher || teacher.status !== 'active') continue;
+    const [year, schoolClass, subject] = await Promise.all([
+      term.academic_year_id ? one('academic_years', term.academic_year_id) : null,
+      one('classes', enrollment.class_id),
+      classSubject.subject_id ? one('subjects', classSubject.subject_id) : null,
+    ]);
+    output.push({ markId: mark.id, examinationId: exam.id, examination: exam.name, termName: term.name, academicYear: year?.name, className: schoolClass?.name, subject: subject?.name, score: Number(mark.score), maxMarks: Number(examSubject.max_marks ?? examSubject.max_marks), opensAt: window.opens_at, closesAt: window.closes_at });
+  }
+  return output;
 }
 
 async function createAppeal(studentId, markId, reason, actorUserId, ipAddress) {
-  const connection = await pool.getConnection();
+  const options = await eligibleMarks(studentId);
+  if (!options.some((item) => item.markId === n(markId))) return { status: 409, message: 'This mark is not available for appeal. Check that results are published and the appeal period is open.' };
+  const mark = await one('marks', markId);
+  const examSubject = mark && await one('exam_subjects', mark.exam_subject_id);
+  const classSubject = examSubject && await one('class_subjects', examSubject.class_subject_id);
+  const id = await nextId('mark_appeals');
   try {
-    await connection.beginTransaction();
-    const [[eligible]] = await connection.execute(
-      `SELECT m.id, m.student_id AS studentId, cs.teacher_staff_id AS teacherStaffId
-         FROM marks m
-         INNER JOIN student_enrollments e ON e.id = m.student_enrollment_id AND e.student_id = m.student_id
-         INNER JOIN exam_subjects es ON es.id = m.exam_subject_id
-         INNER JOIN examinations ex ON ex.id = es.examination_id
-         INNER JOIN terms t ON t.id = ex.term_id
-         INNER JOIN class_subjects cs ON cs.id = es.class_subject_id AND cs.class_id = e.class_id AND cs.academic_year_id = e.academic_year_id
-         INNER JOIN class_term_publications p ON p.class_id = e.class_id AND p.term_id = t.id AND p.status = 'published'
-         INNER JOIN mark_appeal_windows w ON w.examination_id = ex.id AND NOW() BETWEEN w.opens_at AND w.closes_at
-         INNER JOIN staff st ON st.id = cs.teacher_staff_id AND st.status = 'active'
-        WHERE m.id = ? AND e.student_id = ? AND e.status IN ('active','completed')
-        FOR UPDATE`,
-      [markId, studentId]
-    );
-    if (!eligible) {
-      await connection.rollback();
-      return { status: 409, message: 'This mark is not available for appeal. Check that results are published and the appeal period is open.' };
-    }
-    const [existing] = await connection.execute('SELECT id FROM mark_appeals WHERE mark_id = ? LIMIT 1', [markId]);
-    if (existing.length) {
-      await connection.rollback();
-      return { status: 409, message: 'An appeal has already been submitted for this mark.' };
-    }
-    const [inserted] = await connection.execute(
-      `INSERT INTO mark_appeals (mark_id, student_id, teacher_staff_id, reason, status)
-       VALUES (?, ?, ?, ?, 'teacher_review')`,
-      [markId, studentId, eligible.teacherStaffId, reason]
-    );
-    await connection.execute(
-      `INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details, ip_address)
-       VALUES (?, 'mark_appeal_submitted', 'mark_appeal', ?, JSON_OBJECT('studentId', ?, 'markId', ?), ?)`,
-      [actorUserId, String(inserted.insertId), studentId, markId, ipAddress]
-    );
-    await connection.commit();
-    return { status: 201, id: inserted.insertId };
+    await collection('mark_appeals').insertOne({ _id: id, id, mark_id: n(markId), student_id: n(studentId), teacher_staff_id: classSubject.teacher_staff_id, reason, status: 'teacher_review', created_at: new Date() });
   } catch (error) {
-    await connection.rollback();
+    if (error.code === 11000) return { status: 409, message: 'An appeal has already been submitted for this mark.' };
     throw error;
-  } finally { connection.release(); }
+  }
+  await writeAudit({ userId: actorUserId, action: 'mark_appeal_submitted', entityType: 'mark_appeal', entityId: id, details: { studentId: n(studentId), markId: n(markId) }, ipAddress });
+  return { status: 201, id };
 }
 
 export async function getPublicAppealWindows(_req, res, next) {
   try {
-    const [windows] = await pool.execute(
-      `SELECT w.id, ex.id AS examinationId, ex.name AS examination,
-              t.name AS termName, ay.name AS academicYear,
-              w.opens_at AS opensAt, w.closes_at AS closesAt,
-              CASE WHEN NOW() < w.opens_at THEN 'upcoming'
-                   WHEN NOW() <= w.closes_at THEN 'open'
-                   ELSE 'closed' END AS status
-         FROM mark_appeal_windows w
-         INNER JOIN examinations ex ON ex.id = w.examination_id
-         INNER JOIN terms t ON t.id = ex.term_id
-         INNER JOIN academic_years ay ON ay.id = t.academic_year_id
-        ORDER BY w.opens_at DESC, ex.name`
-    );
-    return res.json({ windows });
+    const now = new Date();
+    const windows = await collection('mark_appeal_windows').find({}).sort({ opens_at: -1 }).toArray();
+    const output = await Promise.all(windows.map(async (window) => {
+      const exam = await one('examinations', window.examination_id);
+      const term = exam && await one('terms', exam.term_id);
+      const year = term && await one('academic_years', term.academic_year_id);
+      return { id: window.id, examinationId: exam?.id, examination: exam?.name, termName: term?.name, academicYear: year?.name, opensAt: window.opens_at, closesAt: window.closes_at, status: now < dateValue(window.opens_at) ? 'upcoming' : now <= dateValue(window.closes_at) ? 'open' : 'closed' };
+    }));
+    return res.json({ windows: output });
   } catch (error) { return next(error); }
 }
 
 export async function getPublicAppealOptions(req, res, next) {
-  try {
-    const student = await verifyStudentCode(req.body?.code, req.body?.pin);
-    if (!student) return res.status(401).json(invalidCredentials);
-    return res.json({ marks: await eligibleMarks(student.id) });
-  } catch (error) { return next(error); }
+  try { const student = await verifyStudentCode(req.body?.code, req.body?.pin); if (!student) return res.status(401).json(invalidCredentials); return res.json({ marks: await eligibleMarks(student.id) }); }
+  catch (error) { return next(error); }
 }
-
-export async function submitPublicAppeal(req, res, next) {
-  try {
-    const student = await verifyStudentCode(req.body?.code, req.body?.pin);
-    if (!student) return res.status(401).json(invalidCredentials);
-    const markId = Number(req.body?.markId);
-    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
-    if (!Number.isInteger(markId) || markId <= 0 || reason.length < 10 || reason.length > 2000) {
-      return res.status(400).json({ message: 'Select a mark and explain the issue in 10 to 2,000 characters.' });
-    }
-    const result = await createAppeal(student.id, markId, reason, null, req.ip);
-    if (result.status !== 201) return res.status(result.status).json({ message: result.message });
-    return res.status(201).json({ message: 'Your appeal was sent to the subject teacher for review.' });
-  } catch (error) { return next(error); }
+async function submit(req, res, student, actorId) {
+  const markId = n(req.body?.markId); const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+  if (!Number.isInteger(markId) || markId <= 0 || reason.length < 10 || reason.length > 2000) return res.status(400).json({ message: 'Select a mark and explain the issue in 10 to 2,000 characters.' });
+  const result = await createAppeal(student.id, markId, reason, actorId, req.ip);
+  if (result.status !== 201) return res.status(result.status).json({ message: result.message });
+  return res.status(201).json({ message: 'Your appeal was sent to the subject teacher for review.' });
 }
-
-export async function getOwnAppealOptions(req, res, next) {
-  try {
-    const student = await linkedStudent(req.auth.userId);
-    if (!student) return res.status(404).json({ message: 'This student account is not linked to a student record.' });
-    return res.json({ marks: await eligibleMarks(student.id) });
-  } catch (error) { return next(error); }
-}
-
-export async function submitOwnAppeal(req, res, next) {
-  try {
-    const student = await linkedStudent(req.auth.userId);
-    if (!student) return res.status(404).json({ message: 'This student account is not linked to a student record.' });
-    const markId = Number(req.body?.markId);
-    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
-    if (!Number.isInteger(markId) || markId <= 0 || reason.length < 10 || reason.length > 2000) {
-      return res.status(400).json({ message: 'Select a mark and explain the issue in 10 to 2,000 characters.' });
-    }
-    const result = await createAppeal(student.id, markId, reason, req.auth.userId, req.ip);
-    if (result.status !== 201) return res.status(result.status).json({ message: result.message });
-    return res.status(201).json({ message: 'Your appeal was sent to the subject teacher for review.' });
-  } catch (error) { return next(error); }
-}
+export async function submitPublicAppeal(req, res, next) { try { const student = await verifyStudentCode(req.body?.code, req.body?.pin); if (!student) return res.status(401).json(invalidCredentials); return await submit(req, res, student, null); } catch (error) { return next(error); } }
+export async function getOwnAppealOptions(req, res, next) { try { const student = await linkedStudent(req.auth.userId); if (!student) return res.status(404).json({ message: 'This student account is not linked to a student record.' }); return res.json({ marks: await eligibleMarks(student.id) }); } catch (error) { return next(error); } }
+export async function submitOwnAppeal(req, res, next) { try { const student = await linkedStudent(req.auth.userId); if (!student) return res.status(404).json({ message: 'This student account is not linked to a student record.' }); return await submit(req, res, student, req.auth.userId); } catch (error) { return next(error); } }
 
 export async function getAppealWindowConfiguration(_req, res, next) {
   try {
-    const [examinations] = await pool.execute(
-      `SELECT ex.id AS examinationId, ex.name AS examination, t.name AS termName,
-              ay.name AS academicYear, w.id AS windowId,
-              w.opens_at AS opensAt, w.closes_at AS closesAt
-         FROM examinations ex
-         INNER JOIN terms t ON t.id = ex.term_id
-         INNER JOIN academic_years ay ON ay.id = t.academic_year_id
-         LEFT JOIN mark_appeal_windows w ON w.examination_id = ex.id
-        WHERE EXISTS (SELECT 1 FROM exam_subjects es WHERE es.examination_id = ex.id)
-        ORDER BY ay.start_date DESC, t.start_date DESC, ex.start_date DESC, ex.name`
-    );
-    return res.json({ examinations });
+    const exams = await collection('examinations').find({}).sort({ id: -1 }).toArray();
+    const output = [];
+    for (const exam of exams) {
+      const hasSubjects = await collection('exam_subjects').findOne({ examination_id: exam.id });
+      if (!hasSubjects) continue;
+      const term = await one('terms', exam.term_id); const year = term && await one('academic_years', term.academic_year_id);
+      const window = await collection('mark_appeal_windows').findOne({ examination_id: exam.id });
+      output.push({ examinationId: exam.id, examination: exam.name, termName: term?.name, academicYear: year?.name, windowId: window?.id, opensAt: window?.opens_at, closesAt: window?.closes_at });
+    }
+    return res.json({ examinations: output });
   } catch (error) { return next(error); }
 }
 
 export async function saveAppealWindow(req, res, next) {
-  const connection = await pool.getConnection();
   try {
-    const examinationId = Number(req.params.examinationId);
-    const opensAt = parseLocalDateTime(req.body?.opensAt);
-    const closesAt = parseLocalDateTime(req.body?.closesAt);
-    if (!Number.isInteger(examinationId) || examinationId <= 0 || !opensAt || !closesAt || closesAt <= opensAt) {
-      return res.status(400).json({ message: 'Choose an examination and a closing time after the opening time.' });
-    }
-    await connection.beginTransaction();
-    const [[examination]] = await connection.execute('SELECT id FROM examinations WHERE id = ? FOR UPDATE', [examinationId]);
-    if (!examination) { await connection.rollback(); return res.status(404).json({ message: 'Examination not found.' }); }
-    await connection.execute(
-      `INSERT INTO mark_appeal_windows (examination_id, opens_at, closes_at, created_by, updated_by)
-       VALUES (?, ?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE opens_at = VALUES(opens_at), closes_at = VALUES(closes_at), updated_by = VALUES(updated_by)`,
-      [examinationId, opensAt, closesAt, req.auth.userId, req.auth.userId]
-    );
-    await connection.execute(
-      `INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details, ip_address)
-       VALUES (?, 'mark_appeal_window_configured', 'examination', ?, JSON_OBJECT('opensAt', ?, 'closesAt', ?), ?)`,
-      [req.auth.userId, String(examinationId), opensAt, closesAt, req.ip]
-    );
-    await connection.commit();
+    const examinationId = n(req.params.examinationId); const opensAt = new Date(req.body?.opensAt); const closesAt = new Date(req.body?.closesAt);
+    if (!Number.isInteger(examinationId) || examinationId <= 0 || Number.isNaN(opensAt.valueOf()) || Number.isNaN(closesAt.valueOf()) || closesAt <= opensAt) return res.status(400).json({ message: 'Choose an examination and a closing time after the opening time.' });
+    if (!(await one('examinations', examinationId))) return res.status(404).json({ message: 'Examination not found.' });
+    const id = await nextId('mark_appeal_windows');
+    await collection('mark_appeal_windows').updateOne({ examination_id: examinationId }, { $set: { opens_at: opensAt, closes_at: closesAt, updated_by: n(req.auth.userId), updated_at: new Date() }, $setOnInsert: { id, _id: id, examination_id: examinationId, created_by: n(req.auth.userId) } }, { upsert: true });
+    await writeAudit({ userId: req.auth.userId, action: 'mark_appeal_window_configured', entityType: 'examination', entityId: examinationId, details: { opensAt, closesAt }, ipAddress: req.ip });
     return res.json({ message: 'Appeal period saved.' });
-  } catch (error) { await connection.rollback(); return next(error); }
-  finally { connection.release(); }
+  } catch (error) { return next(error); }
 }
 
 export async function listMarkAppeals(req, res, next) {
   try {
     const isAdmin = req.auth.roles.some((role) => ['super_admin', 'school_admin', 'head_teacher'].includes(role));
-    const [appeals] = await pool.execute(
-      `SELECT ma.id, ma.status, ma.reason, ma.teacher_response AS teacherResponse,
-              ma.decision_note AS decisionNote, ma.created_at AS submittedAt,
-              ma.teacher_responded_at AS teacherRespondedAt, ma.decided_at AS decidedAt,
-              s.id AS studentId, CONCAT(s.first_name, ' ', s.last_name) AS studentName,
-              s.smds_code AS studentCode, ex.name AS examination, t.name AS termName,
-              ay.name AS academicYear, sub.name AS subject, m.score, es.max_marks AS maxMarks,
-              c.name AS className, st.user_id AS assignedTeacherUserId,
-              tu.full_name AS assignedTeacher
-         FROM mark_appeals ma
-         INNER JOIN marks m ON m.id = ma.mark_id
-         INNER JOIN students s ON s.id = ma.student_id
-         INNER JOIN exam_subjects es ON es.id = m.exam_subject_id
-         INNER JOIN examinations ex ON ex.id = es.examination_id
-         INNER JOIN terms t ON t.id = ex.term_id
-         INNER JOIN academic_years ay ON ay.id = t.academic_year_id
-         INNER JOIN class_subjects cs ON cs.id = es.class_subject_id
-         INNER JOIN classes c ON c.id = cs.class_id
-         INNER JOIN subjects sub ON sub.id = cs.subject_id
-         INNER JOIN staff st ON st.id = ma.teacher_staff_id
-         LEFT JOIN users tu ON tu.id = st.user_id
-        WHERE (? = TRUE OR (ma.teacher_staff_id IN (SELECT id FROM staff WHERE user_id = ?) AND ma.status = 'teacher_review'))
-        ORDER BY FIELD(ma.status, 'teacher_review','admin_review','approved','rejected'), ma.created_at DESC
-        LIMIT 300`,
-      [isAdmin, req.auth.userId]
-    );
-    return res.json({ appeals });
+    const staff = await collection('staff').findOne({ user_id: n(req.auth.userId) });
+    const filter = isAdmin ? {} : { teacher_staff_id: staff?.id, status: 'teacher_review' };
+    const appeals = await collection('mark_appeals').find(filter).sort({ created_at: -1 }).limit(300).toArray();
+    const output = [];
+    for (const appeal of appeals) {
+      const [student, mark] = await Promise.all([one('students', appeal.student_id), one('marks', appeal.mark_id)]);
+      const examSubject = mark && await one('exam_subjects', mark.exam_subject_id); const exam = examSubject && await one('examinations', examSubject.examination_id);
+      const term = exam && await one('terms', exam.term_id); const year = term && await one('academic_years', term.academic_year_id);
+      const cs = examSubject && await one('class_subjects', examSubject.class_subject_id); const subject = cs && await one('subjects', cs.subject_id); const schoolClass = cs && await one('classes', cs.class_id);
+      const assignedStaff = await one('staff', appeal.teacher_staff_id); const assignedTeacher = assignedStaff && await one('users', assignedStaff.user_id);
+      output.push({ id: appeal.id, status: appeal.status, reason: appeal.reason, teacherResponse: appeal.teacher_response, decisionNote: appeal.decision_note, submittedAt: appeal.created_at, teacherRespondedAt: appeal.teacher_responded_at, decidedAt: appeal.decided_at, studentId: student?.id, studentName: `${student?.first_name ?? ''} ${student?.last_name ?? ''}`.trim(), studentCode: student?.smds_code, examination: exam?.name, termName: term?.name, academicYear: year?.name, subject: subject?.name, score: mark?.score, maxMarks: examSubject?.max_marks, className: schoolClass?.name, assignedTeacherUserId: assignedStaff?.user_id, assignedTeacher: assignedTeacher?.full_name });
+    }
+    return res.json({ appeals: output });
   } catch (error) { return next(error); }
 }
 
 export async function respondToMarkAppeal(req, res, next) {
-  const connection = await pool.getConnection();
   try {
-    const appealId = Number(req.params.id);
-    const response = typeof req.body?.response === 'string' ? req.body.response.trim() : '';
-    if (!Number.isInteger(appealId) || appealId <= 0 || response.length < 5 || response.length > 2000) {
-      return res.status(400).json({ message: 'Write a response of 5 to 2,000 characters.' });
-    }
-    await connection.beginTransaction();
-    const [[appeal]] = await connection.execute(
-      `SELECT ma.id, ma.status FROM mark_appeals ma
-         INNER JOIN staff st ON st.id = ma.teacher_staff_id
-        WHERE ma.id = ? AND st.user_id = ? FOR UPDATE`,
-      [appealId, req.auth.userId]
-    );
-    if (!appeal) { await connection.rollback(); return res.status(404).json({ message: 'Appeal not found for your assigned subjects.' }); }
-    if (appeal.status !== 'teacher_review') { await connection.rollback(); return res.status(409).json({ message: 'This appeal is no longer awaiting a teacher response.' }); }
-    await connection.execute(
-      `UPDATE mark_appeals SET teacher_response = ?, teacher_responded_by = ?,
-              teacher_responded_at = NOW(), status = 'admin_review'
-        WHERE id = ?`,
-      [response, req.auth.userId, appealId]
-    );
-    await connection.execute(
-      `INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details, ip_address)
-       VALUES (?, 'mark_appeal_teacher_responded', 'mark_appeal', ?, JSON_OBJECT('status', 'admin_review'), ?)`,
-      [req.auth.userId, String(appealId), req.ip]
-    );
-    await connection.commit();
+    const id = n(req.params.id); const response = typeof req.body?.response === 'string' ? req.body.response.trim() : '';
+    if (!Number.isInteger(id) || response.length < 5 || response.length > 2000) return res.status(400).json({ message: 'Write a response of 5 to 2,000 characters.' });
+    const staff = await collection('staff').findOne({ user_id: n(req.auth.userId) });
+    const appeal = await collection('mark_appeals').findOne({ id, teacher_staff_id: staff?.id });
+    if (!appeal) return res.status(404).json({ message: 'Appeal not found for your assigned subjects.' });
+    if (appeal.status !== 'teacher_review') return res.status(409).json({ message: 'This appeal is no longer awaiting a teacher response.' });
+    await collection('mark_appeals').updateOne({ id, status: 'teacher_review' }, { $set: { teacher_response: response, teacher_responded_by: n(req.auth.userId), teacher_responded_at: new Date(), status: 'admin_review' } });
+    await writeAudit({ userId: req.auth.userId, action: 'mark_appeal_teacher_responded', entityType: 'mark_appeal', entityId: id, ipAddress: req.ip });
     return res.json({ message: 'Teacher response submitted for the final decision.' });
-  } catch (error) { await connection.rollback(); return next(error); }
-  finally { connection.release(); }
+  } catch (error) { return next(error); }
 }
 
 export async function decideMarkAppeal(req, res, next) {
-  const connection = await pool.getConnection();
   try {
-    const appealId = Number(req.params.id);
-    const decision = req.body?.decision;
-    const note = typeof req.body?.note === 'string' ? req.body.note.trim() : '';
-    if (!Number.isInteger(appealId) || appealId <= 0 || !['approved', 'rejected'].includes(decision) || note.length < 5 || note.length > 2000) {
-      return res.status(400).json({ message: 'Choose approve or reject and provide a decision note.' });
-    }
-    await connection.beginTransaction();
-    const [[appeal]] = await connection.execute('SELECT id, status FROM mark_appeals WHERE id = ? FOR UPDATE', [appealId]);
-    if (!appeal) { await connection.rollback(); return res.status(404).json({ message: 'Appeal not found.' }); }
-    if (appeal.status !== 'admin_review') { await connection.rollback(); return res.status(409).json({ message: 'The teacher must respond before the final decision.' }); }
-    await connection.execute(
-      `UPDATE mark_appeals SET status = ?, decision_note = ?, decided_by = ?, decided_at = NOW() WHERE id = ?`,
-      [decision, note, req.auth.userId, appealId]
-    );
-    await connection.execute(
-      `INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details, ip_address)
-       VALUES (?, 'mark_appeal_decided', 'mark_appeal', ?, JSON_OBJECT('decision', ?, 'note', ?), ?)`,
-      [req.auth.userId, String(appealId), decision, note, req.ip]
-    );
-    await connection.commit();
+    const id = n(req.params.id); const decision = req.body?.decision; const note = typeof req.body?.note === 'string' ? req.body.note.trim() : '';
+    if (!Number.isInteger(id) || !['approved', 'rejected'].includes(decision) || note.length < 5 || note.length > 2000) return res.status(400).json({ message: 'Choose approve or reject and provide a decision note.' });
+    const appeal = await collection('mark_appeals').findOne({ id });
+    if (!appeal) return res.status(404).json({ message: 'Appeal not found.' });
+    if (appeal.status !== 'admin_review') return res.status(409).json({ message: 'The teacher must respond before the final decision.' });
+    await collection('mark_appeals').updateOne({ id, status: 'admin_review' }, { $set: { status: decision, decision_note: note, decided_by: n(req.auth.userId), decided_at: new Date() } });
+    await writeAudit({ userId: req.auth.userId, action: 'mark_appeal_decided', entityType: 'mark_appeal', entityId: id, details: { decision, note }, ipAddress: req.ip });
     return res.json({ message: `Appeal ${decision}.` });
-  } catch (error) { await connection.rollback(); return next(error); }
-  finally { connection.release(); }
+  } catch (error) { return next(error); }
 }

@@ -1,112 +1,36 @@
-# School Management API — Node.js + Express + MySQL
+# School Management API — Node.js, Express, and MongoDB
 
-This is the first backend foundation for the existing React/TanStack frontend. It adds a MySQL connection pool, API health check, JWT authentication, role lookup, login rate limiting, and a one-time super-admin bootstrap script.
+The API uses MongoDB for authentication, users, school settings, dashboard data, teaching workflows, student results, and mark appeals. The backend connects through Mongoose and uses the native collection API so imported relational records can retain their numeric `id` fields.
 
-## Requirements
+## Setup
 
-- Node.js 20 or newer (LTS recommended)
-- MySQL 8.0 or newer
+1. Install MongoDB locally or provision a MongoDB-compatible service.
+2. Copy `.env.example` to `.env` and set `MONGODB_URI` plus a private `JWT_SECRET` of at least 32 characters.
+3. Install and start the API:
 
-## 1. Create the database
-
-From the project root, import the schema:
-
-```bash
-mysql -u root -p < database/mysql-schema.sql
-```
-
-Alternatively, import `database/mysql-schema.sql` in MySQL Workbench. The schema creates the `school_management` database and its tables, including the initial roles.
-
-## 2. Create a dedicated MySQL application user
-
-Log in to MySQL as an administrator and run (replace the password):
-
-```sql
-CREATE USER 'school_app'@'localhost' IDENTIFIED BY 'REPLACE_WITH_A_LONG_UNIQUE_PASSWORD';
-GRANT SELECT, INSERT, UPDATE, DELETE ON school_management.* TO 'school_app'@'localhost';
-FLUSH PRIVILEGES;
-```
-
-Do not use the MySQL root account from the application.
-
-## 3. Configure the backend
-
-Open a terminal in the `backend` folder:
-
-```bash
-cd backend
+```sh
 npm install
+npm start
 ```
 
-Copy `.env.example` to `.env` and edit the values:
+The API creates the indexes it needs on startup. Check `GET /api/health` after startup.
 
-Windows Command Prompt:
+## Admin bootstrap
 
-```bat
-copy .env.example .env
-```
+Set `BOOTSTRAP_ADMIN_NAME`, `BOOTSTRAP_ADMIN_EMAIL`, and a password of at least 12 characters in `.env`, then run `npm run create-admin`. The `roles` collection must already contain a `super_admin` role. Remove the bootstrap values after the one-time setup.
 
-PowerShell:
+## Importing existing MySQL data
 
-```powershell
-Copy-Item .env.example .env
-```
+The runtime API does not connect to MySQL. For a one-time copy from the prior SQL database, set the optional `DB_*` source variables in `.env` and run `npm run migrate:mysql-to-mongodb`. This command copies records and leaves the source database unchanged. Review the resulting collections and indexes before switching production traffic.
 
-Set your MySQL user/password, database name, frontend origin, and a random JWT secret of at least 32 characters. Keep `.env` private and never put database credentials or JWT secrets in `VITE_` variables.
+## Environment variables
 
-## 4. Create the first administrator (one time)
+- `MONGODB_URI`: MongoDB connection string used by the API.
+- `JWT_SECRET`: private signing key, at least 32 characters.
+- `JWT_EXPIRES_IN`: access-token lifetime, default `8h`.
+- `PORT`: HTTP port, default `5000`.
+- `CLIENT_ORIGIN`: comma-separated allowed browser origins.
+- `BOOTSTRAP_ADMIN_*`: one-time initial administrator settings.
+- `DB_*`: optional legacy source credentials used only by the MySQL-to-MongoDB import script.
 
-Set `BOOTSTRAP_ADMIN_NAME`, `BOOTSTRAP_ADMIN_EMAIL`, and a strong `BOOTSTRAP_ADMIN_PASSWORD` in `backend/.env`, then run:
-
-```bash
-npm run create-admin
-```
-
-The script creates a `super_admin` account and hashes its password with bcrypt. It refuses to overwrite an existing account. After success, remove the three `BOOTSTRAP_ADMIN_*` variables from `.env`.
-
-## 5. Start the API
-
-```bash
-npm run dev
-```
-
-Expected log:
-
-```text
-✅ MySQL connection established.
-🚀 School API running at http://localhost:5000
-```
-
-Test `http://localhost:5000/api/health` in a browser or Postman.
-
-## Authentication endpoints
-
-### POST `/api/auth/login`
-
-Request JSON:
-
-```json
-{
-  "email": "admin@example.com",
-  "password": "your-admin-password"
-}
-```
-
-Success returns `{ token, user }`. Store the token in memory where practical; do not put it in a URL or log it. For production browser deployments, prefer secure, HttpOnly, SameSite cookies with CSRF protection instead of localStorage. This starter currently uses bearer JWTs so the API can be tested independently.
-
-### GET `/api/auth/me`
-
-Header: `Authorization: Bearer YOUR_TOKEN`
-
-Returns the current user and their roles.
-
-### POST `/api/auth/logout`
-
-Header: `Authorization: Bearer YOUR_TOKEN`
-
-Records a logout audit event. Because access tokens are stateless, the client must discard the token; this endpoint does not revoke a copied token before expiry. A production deployment should add refresh-token rotation and revocation.
-
-## Important current limitation
-
-The existing frontend still imports Supabase authentication in `src/routes/auth.tsx`, `src/hooks/use-session.ts`, and other files. This backend does not silently switch those pages over. The next step is to replace those Supabase calls with this API and adapt the frontend session state. Google OAuth and password-reset email flows are not implemented in this first backend stage.
-"# rgs-1" 
+Keep `.env` private and never expose database credentials or JWT secrets through browser `VITE_` variables.

@@ -54,7 +54,7 @@ app.use((_req, res) => {
 });
 
 app.use((error, _req, res, _next) => {
-  // Do not expose SQL errors, stack traces, or secrets to API clients.
+  // Do not expose database errors, stack traces, or secrets to API clients.
   console.error('[API error]', error.message);
   if (error.message === 'Origin is not allowed by CORS.') {
     return res.status(403).json({ message: 'This origin is not allowed.' });

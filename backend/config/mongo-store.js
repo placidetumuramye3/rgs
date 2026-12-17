@@ -24,7 +24,7 @@ export async function nextId(name) {
     { $inc: { value: 1 } },
     { returnDocument: 'after' },
   );
-  return result.value;
+  return result?.value?.value ?? result?.value;
 }
 
 export async function getRoles(userId) {
