@@ -109,3 +109,4 @@ Records a logout audit event. Because access tokens are stateless, the client mu
 ## Important current limitation
 
 The existing frontend still imports Supabase authentication in `src/routes/auth.tsx`, `src/hooks/use-session.ts`, and other files. This backend does not silently switch those pages over. The next step is to replace those Supabase calls with this API and adapt the frontend session state. Google OAuth and password-reset email flows are not implemented in this first backend stage.
+"# rgs-1" 

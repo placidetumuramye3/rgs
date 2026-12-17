@@ -1,4 +1,4 @@
-import { pool } from '../config/db.js';
+import { collection, nextId, writeAudit } from '../config/mongo-store.js';
 
 const roles = (req) => req.auth?.roles ?? [];
 const canManage = (req) => roles(req).some((role) => ['super_admin', 'school_admin'].includes(role));
@@ -6,16 +6,35 @@ const canManageFees = (req) => canManage(req) || roles(req).includes('accountant
 const canManageLibrary = (req) => canManage(req) || roles(req).includes('librarian');
 const canManageHostel = (req) => canManage(req) || roles(req).includes('patron');
 const bad = (res, message) => res.status(400).json({ message });
+const dateKey = (value) => value ? new Date(value).toISOString().slice(0, 10) : null;
+const sortDateDesc = (a, b, field) => new Date(b[field] ?? 0) - new Date(a[field] ?? 0);
+
+async function insertRow(name, fields) {
+  const id = await nextId(name);
+  await collection(name).insertOne({ _id: id, id, ...fields });
+  return id;
+}
 
 export async function getAcademics(_req, res, next) {
   try {
-    const [[years], [terms], [classes], [subjects]] = await Promise.all([
-      pool.execute('SELECT id, name, start_date AS startDate, end_date AS endDate, is_current AS isCurrent FROM academic_years ORDER BY start_date DESC'),
-      pool.execute('SELECT t.id, t.name, t.start_date AS startDate, t.end_date AS endDate, ay.id AS academicYearId, ay.name AS academicYear FROM terms t JOIN academic_years ay ON ay.id = t.academic_year_id ORDER BY ay.start_date DESC, t.start_date'),
-      pool.execute('SELECT c.id, c.name, c.level, c.smds_code_segment AS smdsCodeSegment, ay.id AS academicYearId, ay.name AS academicYear, COUNT(DISTINCT e.student_id) AS students FROM classes c LEFT JOIN academic_years ay ON ay.is_current = 1 LEFT JOIN student_enrollments e ON e.class_id = c.id AND e.academic_year_id = ay.id AND e.status = \'active\' GROUP BY c.id, c.name, c.level, c.smds_code_segment, ay.id, ay.name ORDER BY c.level, c.name'),
-      pool.execute('SELECT id, subject_code AS code, name, description FROM subjects ORDER BY name'),
+    const [years, terms, classes, subjects, enrollments] = await Promise.all([
+      collection('academic_years').find({}).sort({ start_date: -1 }).toArray(),
+      collection('terms').find({}).toArray(),
+      collection('classes').find({}).toArray(),
+      collection('subjects').find({}).sort({ name: 1 }).toArray(),
+      collection('student_enrollments').find({ status: 'active' }).toArray(),
     ]);
-    return res.json({ years, terms, classes, subjects });
+    const yearById = new Map(years.map((year) => [year.id, year]));
+    const currentYear = years.find((year) => year.is_current);
+    return res.json({
+      years: years.map(({ id, name, start_date, end_date, is_current }) => ({ id, name, startDate: start_date, endDate: end_date, isCurrent: Boolean(is_current) })),
+      terms: terms.filter((term) => yearById.has(term.academic_year_id))
+        .sort((a, b) => new Date(yearById.get(b.academic_year_id).start_date) - new Date(yearById.get(a.academic_year_id).start_date) || new Date(a.start_date) - new Date(b.start_date))
+        .map((term) => ({ id: term.id, name: term.name, startDate: term.start_date, endDate: term.end_date, academicYearId: term.academic_year_id, academicYear: yearById.get(term.academic_year_id).name })),
+      classes: classes.sort((a, b) => String(a.level).localeCompare(String(b.level)) || a.name.localeCompare(b.name))
+        .map((row) => ({ id: row.id, name: row.name, level: row.level, smdsCodeSegment: row.smds_code_segment, academicYearId: currentYear?.id ?? null, academicYear: currentYear?.name ?? null, students: enrollments.filter((enrollment) => enrollment.class_id === row.id && enrollment.academic_year_id === currentYear?.id).length })),
+      subjects: subjects.map(({ id, subject_code, name, description }) => ({ id, code: subject_code, name, description })),
+    });
   } catch (error) { return next(error); }
 }
 
@@ -25,57 +44,39 @@ export async function createClass(req, res, next) {
   const level = typeof req.body?.level === 'string' ? req.body.level.trim() : '';
   const segment = typeof req.body?.smdsCodeSegment === 'string' ? req.body.smdsCodeSegment.trim().toUpperCase() : '';
   const name = section ? `${baseName} - ${section}` : baseName;
-  if (!baseName || baseName.length > 80 || section.length > 40 || name.length > 80 || !level || level.length > 50 || !/^[A-Z0-9]{1,10}$/.test(segment)) {
-    return bad(res, 'Enter a class name, level, and unique 1–10 character code using letters or numbers.');
-  }
-
-  const connection = await pool.getConnection();
+  if (!baseName || baseName.length > 80 || section.length > 40 || name.length > 80 || !level || level.length > 50 || !/^[A-Z0-9]{1,10}$/.test(segment)) return bad(res, 'Enter a class name, level, and unique 1â€“10 character code using letters or numbers.');
   try {
-    await connection.beginTransaction();
-    const [[duplicate]] = await connection.execute(
-      'SELECT id FROM classes WHERE LOWER(name) = LOWER(?) AND LOWER(level) = LOWER(?) LIMIT 1 FOR UPDATE',
-      [name, level]
-    );
-    if (duplicate) {
-      await connection.rollback();
-      return res.status(409).json({ message: 'A class with this name and level already exists.' });
-    }
-    const [result] = await connection.execute(
-      'INSERT INTO classes (name, level, smds_code_segment) VALUES (?, ?, ?)',
-      [name, level, segment]
-    );
-    await connection.execute(
-      `INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details, ip_address)
-       VALUES (?, 'class_created', 'class', ?, JSON_OBJECT('name', ?, 'level', ?, 'smdsCodeSegment', ?), ?)`,
-      [req.auth.userId, String(result.insertId), name, level, segment, req.ip]
-    );
-    await connection.commit();
-    return res.status(201).json({ id: result.insertId, message: 'Class created.' });
+    const duplicate = await collection('classes').findOne({ name: { $regex: `^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, $options: 'i' }, level: { $regex: `^${level.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, $options: 'i' } });
+    if (duplicate) return res.status(409).json({ message: 'A class with this name and level already exists.' });
+    const id = await insertRow('classes', { name, level, smds_code_segment: segment, created_at: new Date() });
+    await writeAudit({ userId: req.auth.userId, action: 'class_created', entityType: 'class', entityId: id, details: { name, level, smdsCodeSegment: segment }, ipAddress: req.ip });
+    return res.status(201).json({ id, message: 'Class created.' });
   } catch (error) {
-    await connection.rollback();
-    if (error?.code === 'ER_DUP_ENTRY') return res.status(409).json({ message: 'That class code is already in use. Choose a different code.' });
+    if (error.code === 11000) return res.status(409).json({ message: 'That class code is already in use. Choose a different code.' });
     return next(error);
-  } finally {
-    connection.release();
   }
 }
 
 export async function getLibrary(_req, res, next) {
   try {
-    const [[books], [loans], [students]] = await Promise.all([
-      pool.execute(`SELECT b.id, b.isbn, b.title, b.author, b.category, b.copies_total AS copiesTotal,
-                           GREATEST(b.copies_total - COUNT(CASE WHEN l.loan_status = 'borrowed' THEN 1 END), 0) AS copiesAvailable
-                      FROM library_books b LEFT JOIN book_loans l ON l.book_id = b.id
-                     GROUP BY b.id ORDER BY b.title`),
-      pool.execute(`SELECT l.id, l.book_id AS bookId, l.student_id AS studentId, l.issued_at AS issuedAt,
-                           l.due_at AS dueAt, l.returned_at AS returnedAt, l.loan_status AS status,
-                           b.title AS bookTitle, CONCAT(s.first_name, ' ', s.last_name) AS studentName,
-                           s.admission_number AS admissionNumber
-                      FROM book_loans l JOIN library_books b ON b.id = l.book_id
-                      JOIN students s ON s.id = l.student_id ORDER BY l.issued_at DESC LIMIT 300`),
-      pool.execute("SELECT id, admission_number AS admissionNumber, CONCAT(first_name, ' ', last_name) AS fullName FROM students WHERE status = 'active' ORDER BY last_name, first_name"),
+    const [books, loans, students] = await Promise.all([
+      collection('library_books').find({}).sort({ title: 1 }).toArray(),
+      collection('book_loans').find({}).sort({ issued_at: -1 }).limit(300).toArray(),
+      collection('students').find({ status: 'active' }).sort({ last_name: 1, first_name: 1 }).toArray(),
     ]);
-    return res.json({ books, loans, students });
+    const [studentById, bookById] = [new Map(students.map((row) => [row.id, row])), new Map(books.map((row) => [row.id, row]))];
+    const allStudents = await collection('students').find({}).toArray();
+    for (const row of allStudents) studentById.set(row.id, row);
+    const borrowedByBook = new Map();
+    for (const loan of loans) if (loan.loan_status === 'borrowed') borrowedByBook.set(loan.book_id, (borrowedByBook.get(loan.book_id) ?? 0) + 1);
+    return res.json({
+      books: books.map((book) => ({ id: book.id, isbn: book.isbn, title: book.title, author: book.author, category: book.category, copiesTotal: book.copies_total, copiesAvailable: Math.max(Number(book.copies_total) - (borrowedByBook.get(book.id) ?? 0), 0) })),
+      loans: loans.map((loan) => {
+        const student = studentById.get(loan.student_id);
+        return { id: loan.id, bookId: loan.book_id, studentId: loan.student_id, issuedAt: loan.issued_at, dueAt: loan.due_at, returnedAt: loan.returned_at, status: loan.loan_status, bookTitle: bookById.get(loan.book_id)?.title ?? null, studentName: student ? `${student.first_name} ${student.last_name}` : null, admissionNumber: student?.admission_number ?? null };
+      }),
+      students: students.map((student) => ({ id: student.id, admissionNumber: student.admission_number, fullName: `${student.first_name} ${student.last_name}` })),
+    });
   } catch (error) { return next(error); }
 }
 
@@ -85,52 +86,65 @@ export async function createLibraryBook(req, res, next) {
     const { title, author, isbn, category, copiesTotal } = req.body ?? {};
     const copies = Number(copiesTotal);
     if (typeof title !== 'string' || !title.trim() || title.trim().length > 200 || !Number.isInteger(copies) || copies < 1 || copies > 10000) return bad(res, 'Enter a title and a valid copy count.');
-    const [result] = await pool.execute('INSERT INTO library_books (title, author, isbn, category, copies_total) VALUES (?, ?, ?, ?, ?)', [title.trim(), typeof author === 'string' ? author.trim() || null : null, typeof isbn === 'string' ? isbn.trim() || null : null, typeof category === 'string' ? category.trim() || null : null, copies]);
-    return res.status(201).json({ id: result.insertId, message: 'Book added.' });
+    const id = await insertRow('library_books', { title: title.trim(), author: typeof author === 'string' ? author.trim() || null : null, isbn: typeof isbn === 'string' ? isbn.trim() || null : null, category: typeof category === 'string' ? category.trim() || null : null, copies_total: copies, created_at: new Date() });
+    return res.status(201).json({ id, message: 'Book added.' });
   } catch (error) { return next(error); }
 }
 
 export async function createBookLoan(req, res, next) {
   try {
     if (!canManageLibrary(req)) return res.status(403).json({ message: 'You cannot issue library books.' });
-    const bookId = Number(req.body?.bookId); const studentId = Number(req.body?.studentId);
-    const dueAt = req.body?.dueAt;
+    const bookId = Number(req.body?.bookId); const studentId = Number(req.body?.studentId); const dueAt = req.body?.dueAt;
     if (!Number.isInteger(bookId) || !Number.isInteger(studentId) || typeof dueAt !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dueAt) || dueAt < new Date().toISOString().slice(0, 10)) return bad(res, 'Choose a book, student, and a future due date.');
-    const connection = await pool.getConnection();
-    try {
-      await connection.beginTransaction();
-      const [[book]] = await connection.execute('SELECT copies_total FROM library_books WHERE id = ? FOR UPDATE', [bookId]);
-      const [[student]] = await connection.execute('SELECT id FROM students WHERE id = ? AND status = \'active\'', [studentId]);
-      const [[{ borrowed }]] = await connection.query('SELECT COUNT(*) AS borrowed FROM book_loans WHERE book_id = ? AND loan_status = \'borrowed\'', [bookId]);
-      if (!book || !student || Number(borrowed) >= Number(book.copies_total)) { await connection.rollback(); return res.status(409).json({ message: 'The student is unavailable or no copy is available.' }); }
-      await connection.execute('INSERT INTO book_loans (book_id, student_id, issued_at, due_at, loan_status) VALUES (?, ?, CURDATE(), ?, \'borrowed\')', [bookId, studentId, dueAt]);
-      await connection.commit(); return res.status(201).json({ message: 'Book issued.' });
-    } catch (error) { await connection.rollback(); throw error; } finally { connection.release(); }
+    const [book, student, loans] = await Promise.all([
+      collection('library_books').findOne({ id: bookId }),
+      collection('students').findOne({ id: studentId, status: 'active' }),
+      collection('book_loans').find({ book_id: bookId, loan_status: 'borrowed' }).toArray(),
+    ]);
+    if (!book || !student || loans.length >= Number(book.copies_total)) return res.status(409).json({ message: 'The student is unavailable or no copy is available.' });
+    await insertRow('book_loans', { book_id: bookId, student_id: studentId, issued_at: new Date(), due_at: dueAt, loan_status: 'borrowed' });
+    return res.status(201).json({ message: 'Book issued.' });
   } catch (error) { return next(error); }
 }
 
 export async function returnBook(req, res, next) {
   try {
     if (!canManageLibrary(req)) return res.status(403).json({ message: 'You cannot return library books.' });
-    const [result] = await pool.execute("UPDATE book_loans SET loan_status = 'returned', returned_at = CURDATE() WHERE id = ? AND loan_status = 'borrowed'", [Number(req.params.id)]);
-    return result.affectedRows ? res.json({ message: 'Book returned.' }) : res.status(404).json({ message: 'Active loan not found.' });
+    const result = await collection('book_loans').updateOne({ id: Number(req.params.id), loan_status: 'borrowed' }, { $set: { loan_status: 'returned', returned_at: new Date() } });
+    return result.modifiedCount ? res.json({ message: 'Book returned.' }) : res.status(404).json({ message: 'Active loan not found.' });
   } catch (error) { return next(error); }
 }
 
 export async function getFees(req, res, next) {
   try {
     const parent = roles(req).includes('parent') && !canManageFees(req);
-    const userId = req.auth.userId;
-    const [invoices] = await pool.execute(`SELECT i.id, i.invoice_number AS invoiceNumber, i.issued_on AS issuedOn, i.due_date AS dueDate,
-         i.total_amount AS totalAmount, i.currency, i.status, s.id AS studentId,
-         CONCAT(s.first_name, ' ', s.last_name) AS studentName, s.admission_number AS admissionNumber,
-         COALESCE(SUM(p.amount), 0) AS paidAmount, i.total_amount - COALESCE(SUM(p.amount), 0) AS balance
-         FROM student_invoices i JOIN students s ON s.id = i.student_id
-         LEFT JOIN payments p ON p.invoice_id = i.id
-         WHERE (? = FALSE OR EXISTS (SELECT 1 FROM student_guardians sg JOIN guardians g ON g.id = sg.guardian_id WHERE sg.student_id = s.id AND g.user_id = ?))
-         GROUP BY i.id ORDER BY i.issued_on DESC LIMIT 500`, [parent, userId]);
-    const [fees] = canManageFees(req) ? await pool.execute(`SELECT f.id, f.fee_name AS name, f.amount, f.currency, c.name AS className, ay.name AS academicYear, t.name AS term FROM fee_structures f JOIN classes c ON c.id=f.class_id JOIN academic_years ay ON ay.id=f.academic_year_id LEFT JOIN terms t ON t.id=f.term_id ORDER BY ay.start_date DESC, c.name, f.fee_name`) : [[]];
-    return res.json({ invoices, fees, canCollect: canManageFees(req) });
+    const [invoices, payments, students, guardians, links, feeRows, classes, years, terms] = await Promise.all([
+      collection('student_invoices').find({}).sort({ issued_on: -1 }).limit(500).toArray(),
+      collection('payments').find({}).toArray(),
+      collection('students').find({}).toArray(),
+      collection('guardians').find({ user_id: Number(req.auth.userId) }).toArray(),
+      collection('student_guardians').find({}).toArray(),
+      canManageFees(req) ? collection('fee_structures').find({}).toArray() : Promise.resolve([]),
+      canManageFees(req) ? collection('classes').find({}).toArray() : Promise.resolve([]),
+      canManageFees(req) ? collection('academic_years').find({}).toArray() : Promise.resolve([]),
+      canManageFees(req) ? collection('terms').find({}).toArray() : Promise.resolve([]),
+    ]);
+    const studentById = new Map(students.map((row) => [row.id, row]));
+    const guardianIds = new Set(guardians.map((row) => row.id));
+    const linkedStudentIds = new Set(links.filter((row) => guardianIds.has(row.guardian_id)).map((row) => row.student_id));
+    const feeById = new Map(feeRows.map((row) => [row.class_id, row]));
+    const paidByInvoice = new Map();
+    for (const payment of payments) paidByInvoice.set(payment.invoice_id, (paidByInvoice.get(payment.invoice_id) ?? 0) + Number(payment.amount));
+    const invoiceRows = invoices.filter((invoice) => !parent || linkedStudentIds.has(invoice.student_id)).map((invoice) => {
+      const student = studentById.get(invoice.student_id);
+      const paidAmount = paidByInvoice.get(invoice.id) ?? 0;
+      return { id: invoice.id, invoiceNumber: invoice.invoice_number, issuedOn: invoice.issued_on, dueDate: invoice.due_date, totalAmount: invoice.total_amount, currency: invoice.currency, status: invoice.status, studentId: student?.id, studentName: student ? `${student.first_name} ${student.last_name}` : null, admissionNumber: student?.admission_number ?? null, paidAmount, balance: Number(invoice.total_amount) - paidAmount };
+    });
+    const classById = new Map(classes.map((row) => [row.id, row]));
+    const yearById = new Map(years.map((row) => [row.id, row]));
+    const termById = new Map(terms.map((row) => [row.id, row]));
+    const fees = feeRows.map((fee) => ({ id: fee.id, name: fee.fee_name, amount: fee.amount, currency: fee.currency, className: classById.get(fee.class_id)?.name ?? null, academicYear: yearById.get(fee.academic_year_id)?.name ?? null, term: termById.get(fee.term_id)?.name ?? null }));
+    return res.json({ invoices: invoiceRows, fees, canCollect: canManageFees(req) });
   } catch (error) { return next(error); }
 }
 
@@ -138,30 +152,41 @@ export async function recordPayment(req, res, next) {
   if (!canManageFees(req)) return res.status(403).json({ message: 'You cannot record fee payments.' });
   const invoiceId = Number(req.body?.invoiceId); const amount = Number(req.body?.amount);
   const method = req.body?.method; const reference = typeof req.body?.reference === 'string' ? req.body.reference.trim() : null;
-  if (!Number.isInteger(invoiceId) || invoiceId < 1 || !Number.isFinite(amount) || amount <= 0 || !['cash','bank','mobile_money','other'].includes(method)) return bad(res, 'Enter a valid invoice, payment amount, and method.');
-  const connection = await pool.getConnection();
+  if (!Number.isInteger(invoiceId) || invoiceId < 1 || !Number.isFinite(amount) || amount <= 0 || !['cash', 'bank', 'mobile_money', 'other'].includes(method)) return bad(res, 'Enter a valid invoice, payment amount, and method.');
   try {
-    await connection.beginTransaction();
-    const [[invoice]] = await connection.execute('SELECT id, total_amount, status FROM student_invoices WHERE id = ? FOR UPDATE', [invoiceId]);
-    const [[paid]] = await connection.execute('SELECT COALESCE(SUM(amount),0) AS paid FROM payments WHERE invoice_id = ?', [invoiceId]);
-    const balance = Number(invoice?.total_amount ?? 0) - Number(paid.paid);
-    if (!invoice || invoice.status === 'cancelled' || amount > balance) { await connection.rollback(); return res.status(409).json({ message: 'Payment exceeds the remaining invoice balance or the invoice is unavailable.' }); }
-    await connection.execute('INSERT INTO payments (invoice_id, amount, payment_method, transaction_reference, paid_at, received_by) VALUES (?, ?, ?, ?, NOW(), ?)', [invoiceId, amount, method, reference || null, req.auth.userId]);
-    await connection.execute("UPDATE student_invoices SET status = ? WHERE id = ?", [amount === balance ? 'paid' : 'partially_paid', invoiceId]);
-    await connection.commit(); return res.status(201).json({ message: 'Payment recorded.' });
-  } catch (error) { await connection.rollback(); return next(error); } finally { connection.release(); }
+    const [invoice, payments] = await Promise.all([
+      collection('student_invoices').findOne({ id: invoiceId }),
+      collection('payments').find({ invoice_id: invoiceId }).toArray(),
+    ]);
+    const paid = payments.reduce((sum, payment) => sum + Number(payment.amount), 0);
+    const balance = Number(invoice?.total_amount ?? 0) - paid;
+    if (!invoice || invoice.status === 'cancelled' || amount > balance) return res.status(409).json({ message: 'Payment exceeds the remaining invoice balance or the invoice is unavailable.' });
+    await insertRow('payments', { invoice_id: invoiceId, amount, payment_method: method, transaction_reference: reference || null, paid_at: new Date(), received_by: req.auth.userId });
+    await collection('student_invoices').updateOne({ id: invoiceId }, { $set: { status: amount === balance ? 'paid' : 'partially_paid' } });
+    return res.status(201).json({ message: 'Payment recorded.' });
+  } catch (error) { return next(error); }
 }
 
 export async function getHostel(_req, res, next) {
   try {
-    const [[dormitories], [allocations], [welfare], [students], [years]] = await Promise.all([
-      pool.execute(`SELECT d.id, d.name, d.capacity, COUNT(CASE WHEN ba.end_date IS NULL OR ba.end_date >= CURDATE() THEN ba.id END) AS occupied FROM dormitories d LEFT JOIN boarding_allocations ba ON ba.dormitory_id=d.id GROUP BY d.id ORDER BY d.name`),
-      pool.execute(`SELECT ba.id, ba.student_id AS studentId, ba.dormitory_id AS dormitoryId, ba.academic_year_id AS academicYearId, ba.bed_label AS bedLabel, ba.start_date AS startDate, ba.end_date AS endDate, d.name AS dormitory, CONCAT(s.first_name,' ',s.last_name) AS studentName, s.admission_number AS admissionNumber FROM boarding_allocations ba JOIN dormitories d ON d.id=ba.dormitory_id JOIN students s ON s.id=ba.student_id ORDER BY ba.end_date IS NULL DESC, ba.start_date DESC LIMIT 500`),
-      pool.execute(`SELECT bw.id, bw.student_id AS studentId, bw.record_type AS type, bw.title, bw.details, bw.recorded_at AS recordedAt, bw.follow_up AS followUp, CONCAT(s.first_name,' ',s.last_name) AS studentName FROM boarding_welfare_records bw JOIN students s ON s.id=bw.student_id ORDER BY bw.recorded_at DESC LIMIT 100`),
-      pool.execute("SELECT id, admission_number AS admissionNumber, CONCAT(first_name, ' ', last_name) AS fullName FROM students WHERE status = 'active' ORDER BY last_name, first_name"),
-      pool.execute('SELECT id, name FROM academic_years ORDER BY start_date DESC'),
+    const [dormitories, allocations, welfare, students, years] = await Promise.all([
+      collection('dormitories').find({}).sort({ name: 1 }).toArray(),
+      collection('boarding_allocations').find({}).sort({ start_date: -1 }).limit(500).toArray(),
+      collection('boarding_welfare_records').find({}).sort({ recorded_at: -1 }).limit(100).toArray(),
+      collection('students').find({ status: 'active' }).sort({ last_name: 1, first_name: 1 }).toArray(),
+      collection('academic_years').find({}).sort({ start_date: -1 }).toArray(),
     ]);
-    return res.json({ dormitories, allocations, welfare, students, years });
+    const allStudents = await collection('students').find({}).toArray();
+    const studentById = new Map(allStudents.map((row) => [row.id, row]));
+    const dormitoryById = new Map(dormitories.map((row) => [row.id, row]));
+    const active = (row) => !row.end_date || dateKey(row.end_date) >= new Date().toISOString().slice(0, 10);
+    return res.json({
+      dormitories: dormitories.map((dormitory) => ({ id: dormitory.id, name: dormitory.name, capacity: dormitory.capacity, occupied: allocations.filter((row) => row.dormitory_id === dormitory.id && active(row)).length })),
+      allocations: allocations.map((row) => { const student = studentById.get(row.student_id); return { id: row.id, studentId: row.student_id, dormitoryId: row.dormitory_id, academicYearId: row.academic_year_id, bedLabel: row.bed_label, startDate: row.start_date, endDate: row.end_date, dormitory: dormitoryById.get(row.dormitory_id)?.name ?? null, studentName: student ? `${student.first_name} ${student.last_name}` : null, admissionNumber: student?.admission_number ?? null }; }),
+      welfare: welfare.map((row) => { const student = studentById.get(row.student_id); return { id: row.id, studentId: row.student_id, type: row.record_type, title: row.title, details: row.details, recordedAt: row.recorded_at, followUp: row.follow_up, studentName: student ? `${student.first_name} ${student.last_name}` : null }; }),
+      students: students.map((student) => ({ id: student.id, admissionNumber: student.admission_number, fullName: `${student.first_name} ${student.last_name}` })),
+      years: years.map(({ id, name }) => ({ id, name })),
+    });
   } catch (error) { return next(error); }
 }
 
@@ -171,43 +196,45 @@ export async function createHostelAllocation(req, res, next) {
   const academicYearId = Number(req.body?.academicYearId); const startDate = req.body?.startDate;
   const bedLabel = typeof req.body?.bedLabel === 'string' ? req.body.bedLabel.trim() : null;
   if (![studentId, dormitoryId, academicYearId].every((value) => Number.isInteger(value) && value > 0) || !/^\d{4}-\d{2}-\d{2}$/.test(startDate ?? '')) return bad(res, 'Choose a student, dormitory, academic year, and start date.');
-  const connection = await pool.getConnection();
   try {
-    await connection.beginTransaction();
-    const [[dormitory]] = await connection.execute('SELECT capacity FROM dormitories WHERE id = ? FOR UPDATE', [dormitoryId]);
-    const [[student]] = await connection.execute("SELECT id FROM students WHERE id = ? AND status = 'active'", [studentId]);
-    const [[year]] = await connection.execute('SELECT id FROM academic_years WHERE id = ?', [academicYearId]);
-    const [[{ occupied }]] = await connection.execute('SELECT COUNT(*) AS occupied FROM boarding_allocations WHERE dormitory_id = ? AND (end_date IS NULL OR end_date >= CURDATE())', [dormitoryId]);
-    const [[existing]] = await connection.execute('SELECT id FROM boarding_allocations WHERE student_id = ? AND (end_date IS NULL OR end_date >= CURDATE()) LIMIT 1', [studentId]);
-    if (!dormitory || !student || !year || existing || Number(occupied) >= Number(dormitory.capacity)) { await connection.rollback(); return res.status(409).json({ message: 'Student or dormitory is unavailable, already allocated, or at capacity.' }); }
-    await connection.execute('INSERT INTO boarding_allocations (student_id, dormitory_id, academic_year_id, bed_label, start_date) VALUES (?, ?, ?, ?, ?)', [studentId, dormitoryId, academicYearId, bedLabel || null, startDate]);
-    await connection.commit(); return res.status(201).json({ message: 'Hostel placement saved.' });
-  } catch (error) { await connection.rollback(); return next(error); } finally { connection.release(); }
+    const [dormitory, student, year, occupied, existing] = await Promise.all([
+      collection('dormitories').findOne({ id: dormitoryId }),
+      collection('students').findOne({ id: studentId, status: 'active' }),
+      collection('academic_years').findOne({ id: academicYearId }),
+      collection('boarding_allocations').countDocuments({ dormitory_id: dormitoryId, $or: [{ end_date: null }, { end_date: { $gte: new Date() } }] }),
+      collection('boarding_allocations').findOne({ student_id: studentId, $or: [{ end_date: null }, { end_date: { $gte: new Date() } }] }),
+    ]);
+    if (!dormitory || !student || !year || existing || occupied >= Number(dormitory.capacity)) return res.status(409).json({ message: 'Student or dormitory is unavailable, already allocated, or at capacity.' });
+    await insertRow('boarding_allocations', { student_id: studentId, dormitory_id: dormitoryId, academic_year_id: academicYearId, bed_label: bedLabel || null, start_date: startDate, end_date: null });
+    return res.status(201).json({ message: 'Hostel placement saved.' });
+  } catch (error) { return next(error); }
 }
 
 export async function endHostelAllocation(req, res, next) {
   if (!canManageHostel(req)) return res.status(403).json({ message: 'You cannot manage hostel placements.' });
   try {
-    const [result] = await pool.execute('UPDATE boarding_allocations SET end_date = CURDATE() WHERE id = ? AND end_date IS NULL', [Number(req.params.id)]);
-    return result.affectedRows ? res.json({ message: 'Hostel placement ended.' }) : res.status(404).json({ message: 'Active placement not found.' });
+    const result = await collection('boarding_allocations').updateOne({ id: Number(req.params.id), end_date: null }, { $set: { end_date: new Date() } });
+    return result.modifiedCount ? res.json({ message: 'Hostel placement ended.' }) : res.status(404).json({ message: 'Active placement not found.' });
   } catch (error) { return next(error); }
 }
 
 export async function createHostelWelfareRecord(req, res, next) {
   if (!canManageHostel(req)) return res.status(403).json({ message: 'You cannot record hostel welfare notes.' });
   const { studentId, type, title, details, followUp } = req.body ?? {};
-  if (!Number.isInteger(Number(studentId)) || Number(studentId) < 1 || !['observation','incident'].includes(type) || typeof title !== 'string' || !title.trim() || title.length > 180 || typeof details !== 'string' || !details.trim() || typeof followUp === 'string' && followUp.length > 2000) return bad(res, 'Enter a student, record type, title, and details.');
+  if (!Number.isInteger(Number(studentId)) || Number(studentId) < 1 || !['observation', 'incident'].includes(type) || typeof title !== 'string' || !title.trim() || title.length > 180 || typeof details !== 'string' || !details.trim() || typeof followUp === 'string' && followUp.length > 2000) return bad(res, 'Enter a student, record type, title, and details.');
   try {
-    const [[student]] = await pool.execute('SELECT id FROM students WHERE id = ?', [Number(studentId)]);
-    if (!student) return res.status(404).json({ message: 'Student not found.' });
-    await pool.execute('INSERT INTO boarding_welfare_records (student_id, recorded_by, record_type, title, details, follow_up) VALUES (?, ?, ?, ?, ?, ?)', [Number(studentId), req.auth.userId, type, title.trim(), details.trim(), typeof followUp === 'string' ? followUp.trim() || null : null]);
+    if (!await collection('students').findOne({ id: Number(studentId) })) return res.status(404).json({ message: 'Student not found.' });
+    await insertRow('boarding_welfare_records', { student_id: Number(studentId), recorded_by: req.auth.userId, record_type: type, title: title.trim(), details: details.trim(), follow_up: typeof followUp === 'string' ? followUp.trim() || null : null, recorded_at: new Date() });
     return res.status(201).json({ message: 'Welfare record saved.' });
   } catch (error) { return next(error); }
 }
 
 export async function getExpenses(_req, res, next) {
-  try { const [expenses] = await pool.execute(`SELECT e.id, e.description, e.category, e.amount, e.currency, e.expense_date AS date, u.full_name AS recordedBy FROM expenses e LEFT JOIN users u ON u.id=e.recorded_by ORDER BY e.expense_date DESC LIMIT 500`); return res.json({ expenses }); }
-  catch (error) { return next(error); }
+  try {
+    const [expenses, users] = await Promise.all([collection('expenses').find({}).sort({ expense_date: -1 }).limit(500).toArray(), collection('users').find({}).toArray()]);
+    const userById = new Map(users.map((user) => [user.id, user]));
+    return res.json({ expenses: expenses.map((row) => ({ id: row.id, description: row.description, category: row.category, amount: row.amount, currency: row.currency, date: row.expense_date, recordedBy: userById.get(row.recorded_by)?.full_name ?? null })) });
+  } catch (error) { return next(error); }
 }
 
 export async function createExpense(req, res, next) {
@@ -216,7 +243,7 @@ export async function createExpense(req, res, next) {
     const { description, category, amount, currency = 'RWF', date } = req.body ?? {};
     const numericAmount = Number(amount);
     if (typeof description !== 'string' || !description.trim() || description.length > 255 || typeof category !== 'string' || !category.trim() || category.length > 80 || !Number.isFinite(numericAmount) || numericAmount <= 0 || !/^[A-Z]{3}$/.test(currency) || !/^\d{4}-\d{2}-\d{2}$/.test(date ?? '')) return bad(res, 'Enter a description, category, positive amount, three-letter currency, and date.');
-    const [result] = await pool.execute('INSERT INTO expenses (description, category, amount, currency, expense_date, recorded_by) VALUES (?, ?, ?, ?, ?, ?)', [description.trim(), category.trim(), numericAmount, currency, date, req.auth.userId]);
-    return res.status(201).json({ id: result.insertId, message: 'Expense recorded.' });
+    const id = await insertRow('expenses', { description: description.trim(), category: category.trim(), amount: numericAmount, currency, expense_date: date, recorded_by: req.auth.userId, created_at: new Date() });
+    return res.status(201).json({ id, message: 'Expense recorded.' });
   } catch (error) { return next(error); }
 }
