@@ -45,9 +45,7 @@ const rolePriority: PortalRole[] = [
 
 export function primaryRole(roles: PortalRole[]): PortalRole | null {
   if (!roles.length) return null;
-  const sorted = [...roles].sort(
-    (a, b) => rolePriority.indexOf(a) - rolePriority.indexOf(b),
-  );
+  const sorted = [...roles].sort((a, b) => rolePriority.indexOf(a) - rolePriority.indexOf(b));
   return sorted[0] ?? null;
 }
 
@@ -116,39 +114,19 @@ export const portalModules: {
     key: "marks",
     label: "Marks & reports",
     blurb: "Scores, grades, report cards",
-    roles: [
-      "super_admin",
-      "school_admin",
-      "head_teacher",
-      "teacher",
-      "student",
-      "parent",
-    ],
+    roles: ["super_admin", "school_admin", "head_teacher", "teacher", "student", "parent"],
   },
   {
     key: "fees",
     label: "Fees & finance",
     blurb: "Invoices, payments, balances",
-    roles: [
-      "super_admin",
-      "school_admin",
-      "accountant",
-      "student",
-      "parent",
-    ],
+    roles: ["super_admin", "school_admin", "accountant", "student", "parent"],
   },
   {
     key: "library",
     label: "Library",
     blurb: "Catalogue, loans, fines",
-    roles: [
-      "super_admin",
-      "school_admin",
-      "librarian",
-      "teacher",
-      "student",
-      "parent",
-    ],
+    roles: ["super_admin", "school_admin", "librarian", "teacher", "student", "parent"],
   },
   {
     key: "boarding",

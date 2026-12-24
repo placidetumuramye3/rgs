@@ -131,21 +131,77 @@ function schoolRequest<T>(token: string, path: string, init: RequestInit = {}) {
   });
 }
 
-export type SchoolModuleData = Record<string, any>;
-export function getAcademicsWorkspace(token: string) { return schoolRequest<SchoolModuleData>(token, "/academics"); }
-export function createSchoolClass(token: string, schoolClass: { name: string; section?: string; level: string; smdsCodeSegment: string }) { return schoolRequest<{ id: number; message: string }>(token, "/academics/classes", { method: "POST", body: JSON.stringify(schoolClass) }); }
-export function getLibraryWorkspace(token: string) { return schoolRequest<SchoolModuleData>(token, "/library"); }
-export function addLibraryBook(token: string, book: SchoolModuleData) { return schoolRequest<{ message: string }>(token, "/library/books", { method: "POST", body: JSON.stringify(book) }); }
-export function issueLibraryBook(token: string, loan: SchoolModuleData) { return schoolRequest<{ message: string }>(token, "/library/loans", { method: "POST", body: JSON.stringify(loan) }); }
-export function returnLibraryBook(token: string, id: number) { return schoolRequest<{ message: string }>(token, `/library/loans/${id}/return`, { method: "PATCH" }); }
-export function getFeesWorkspace(token: string) { return schoolRequest<SchoolModuleData>(token, "/fees"); }
-export function recordFeePayment(token: string, payment: SchoolModuleData) { return schoolRequest<{ message: string }>(token, "/fees/payments", { method: "POST", body: JSON.stringify(payment) }); }
-export function getHostelWorkspace(token: string) { return schoolRequest<SchoolModuleData>(token, "/hostel"); }
-export function addHostelAllocation(token: string, allocation: SchoolModuleData) { return schoolRequest<{ message: string }>(token, "/hostel/allocations", { method: "POST", body: JSON.stringify(allocation) }); }
-export function endHostelAllocationRequest(token: string, id: number) { return schoolRequest<{ message: string }>(token, `/hostel/allocations/${id}/end`, { method: "PATCH" }); }
-export function addHostelWelfare(token: string, record: SchoolModuleData) { return schoolRequest<{ message: string }>(token, "/hostel/welfare", { method: "POST", body: JSON.stringify(record) }); }
-export function getExpensesWorkspace(token: string) { return schoolRequest<SchoolModuleData>(token, "/expenses"); }
-export function addExpense(token: string, expense: SchoolModuleData) { return schoolRequest<{ message: string }>(token, "/expenses", { method: "POST", body: JSON.stringify(expense) }); }
+export type SchoolModuleData = Record<string, unknown>;
+export function getAcademicsWorkspace(token: string) {
+  return schoolRequest<SchoolModuleData>(token, "/academics");
+}
+export function createSchoolClass(
+  token: string,
+  schoolClass: { name: string; section?: string; level: string; smdsCodeSegment: string },
+) {
+  return schoolRequest<{ id: number; message: string }>(token, "/academics/classes", {
+    method: "POST",
+    body: JSON.stringify(schoolClass),
+  });
+}
+export function getLibraryWorkspace(token: string) {
+  return schoolRequest<SchoolModuleData>(token, "/library");
+}
+export function addLibraryBook(token: string, book: SchoolModuleData) {
+  return schoolRequest<{ message: string }>(token, "/library/books", {
+    method: "POST",
+    body: JSON.stringify(book),
+  });
+}
+export function issueLibraryBook(token: string, loan: SchoolModuleData) {
+  return schoolRequest<{ message: string }>(token, "/library/loans", {
+    method: "POST",
+    body: JSON.stringify(loan),
+  });
+}
+export function returnLibraryBook(token: string, id: number) {
+  return schoolRequest<{ message: string }>(token, `/library/loans/${id}/return`, {
+    method: "PATCH",
+  });
+}
+export function getFeesWorkspace(token: string) {
+  return schoolRequest<SchoolModuleData>(token, "/fees");
+}
+export function recordFeePayment(token: string, payment: SchoolModuleData) {
+  return schoolRequest<{ message: string }>(token, "/fees/payments", {
+    method: "POST",
+    body: JSON.stringify(payment),
+  });
+}
+export function getHostelWorkspace(token: string) {
+  return schoolRequest<SchoolModuleData>(token, "/hostel");
+}
+export function addHostelAllocation(token: string, allocation: SchoolModuleData) {
+  return schoolRequest<{ message: string }>(token, "/hostel/allocations", {
+    method: "POST",
+    body: JSON.stringify(allocation),
+  });
+}
+export function endHostelAllocationRequest(token: string, id: number) {
+  return schoolRequest<{ message: string }>(token, `/hostel/allocations/${id}/end`, {
+    method: "PATCH",
+  });
+}
+export function addHostelWelfare(token: string, record: SchoolModuleData) {
+  return schoolRequest<{ message: string }>(token, "/hostel/welfare", {
+    method: "POST",
+    body: JSON.stringify(record),
+  });
+}
+export function getExpensesWorkspace(token: string) {
+  return schoolRequest<SchoolModuleData>(token, "/expenses");
+}
+export function addExpense(token: string, expense: SchoolModuleData) {
+  return schoolRequest<{ message: string }>(token, "/expenses", {
+    method: "POST",
+    body: JSON.stringify(expense),
+  });
+}
 
 export function getOwnResultTerms(token: string) {
   return apiRequest<PublishedResultTerms>("/api/results/me/terms", {
@@ -193,7 +249,15 @@ export function submitOwnMarkAppeal(token: string, markId: number, reason: strin
 
 export function getStudentAccountLinks(token: string) {
   return apiRequest<{
-    students: { id: number; admissionNumber: string; firstName: string; lastName: string; userId: number | null; accountName: string | null; accountEmail: string | null }[];
+    students: {
+      id: number;
+      admissionNumber: string;
+      firstName: string;
+      lastName: string;
+      userId: number | null;
+      accountName: string | null;
+      accountEmail: string | null;
+    }[];
     accounts: { id: number; fullName: string; email: string; linkedStudentId: number | null }[];
   }>("/api/results/student-account-links", { headers: { Authorization: `Bearer ${token}` } });
 }
@@ -207,7 +271,15 @@ export function linkStudentAccount(token: string, studentId: number, userId: num
 }
 
 export type AppealWindowConfiguration = {
-  examinations: { examinationId: number; examination: string; termName: string; academicYear: string; windowId: number | null; opensAt: string | null; closesAt: string | null }[];
+  examinations: {
+    examinationId: number;
+    examination: string;
+    termName: string;
+    academicYear: string;
+    windowId: number | null;
+    opensAt: string | null;
+    closesAt: string | null;
+  }[];
 };
 
 export function getAppealWindowConfiguration(token: string) {
@@ -216,7 +288,12 @@ export function getAppealWindowConfiguration(token: string) {
   });
 }
 
-export function saveAppealWindow(token: string, examinationId: number, opensAt: string, closesAt: string) {
+export function saveAppealWindow(
+  token: string,
+  examinationId: number,
+  opensAt: string,
+  closesAt: string,
+) {
   return apiRequest<{ message: string }>(`/api/results/appeal-windows/${examinationId}`, {
     method: "PUT",
     headers: { Authorization: `Bearer ${token}` },
@@ -238,7 +315,12 @@ export function respondToMarkAppeal(token: string, id: number, response: string)
   });
 }
 
-export function decideMarkAppeal(token: string, id: number, decision: "approved" | "rejected", note: string) {
+export function decideMarkAppeal(
+  token: string,
+  id: number,
+  decision: "approved" | "rejected",
+  note: string,
+) {
   return apiRequest<{ message: string }>(`/api/results/appeals/${id}/decision`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}` },
@@ -247,7 +329,9 @@ export function decideMarkAppeal(token: string, id: number, decision: "approved"
 }
 
 export function getGuardianChildren(token: string) {
-  return apiRequest<{ children: { id: number; firstName: string; lastName: string; smdsCode: string | null }[] }>("/api/results/children", {
+  return apiRequest<{
+    children: { id: number; firstName: string; lastName: string; smdsCode: string | null }[];
+  }>("/api/results/children", {
     headers: { Authorization: `Bearer ${token}` },
   });
 }
@@ -288,7 +372,12 @@ export function listMarkSubmissions(token: string) {
   });
 }
 
-export function reviewMarkSubmission(token: string, id: number, status: "approved" | "rejected", note = "") {
+export function reviewMarkSubmission(
+  token: string,
+  id: number,
+  status: "approved" | "rejected",
+  note = "",
+) {
   return apiRequest<{ message: string; status: string }>(`/api/results/submissions/${id}/review`, {
     method: "PATCH",
     headers: { Authorization: `Bearer ${token}` },
@@ -298,7 +387,9 @@ export function reviewMarkSubmission(token: string, id: number, status: "approve
 
 export function reopenPublishedCorrection(token: string, id: number, reason: string) {
   return apiRequest<{ message: string }>(`/api/results/submissions/${id}/correction`, {
-    method: "POST", headers: { Authorization: `Bearer ${token}` }, body: JSON.stringify({ reason }),
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ reason }),
   });
 }
 
@@ -313,7 +404,14 @@ export function publishClassTermResults(token: string, classId: number, termId: 
 export type ResultsConfiguration = {
   classes: { id: number; name: string; smdsCodeSegment: string | null }[];
   academicYears: { id: number; name: string; startDate: string; isCurrent: number }[];
-  examSubjects: { id: number; examination: string; termName: string; academicYear: string; className: string; subjectName: string }[];
+  examSubjects: {
+    id: number;
+    examination: string;
+    termName: string;
+    academicYear: string;
+    className: string;
+    subjectName: string;
+  }[];
   guardians: { id: number; fullName: string; userId: number | null }[];
   parentUsers: { id: number; fullName: string; email: string }[];
 };
@@ -326,39 +424,66 @@ export function getResultsConfiguration(token: string) {
 
 export function saveClassCodeSegment(token: string, classId: number, segment: string) {
   return apiRequest<{ message: string }>(`/api/results/classes/${classId}/code-segment`, {
-    method: "PUT", headers: { Authorization: `Bearer ${token}` }, body: JSON.stringify({ segment }),
+    method: "PUT",
+    headers: { Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ segment }),
   });
 }
 
 export function linkGuardianAccount(token: string, guardianId: number, userId: number | null) {
   return apiRequest<{ message: string }>(`/api/results/guardians/${guardianId}/account`, {
-    method: "PUT", headers: { Authorization: `Bearer ${token}` }, body: JSON.stringify({ userId }),
+    method: "PUT",
+    headers: { Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ userId }),
   });
 }
 
-export function saveGradingBands(token: string, academicYearId: number, bands: { grade: string; description: string; minimumPercent: number; maximumPercent: number }[]) {
+export function saveGradingBands(
+  token: string,
+  academicYearId: number,
+  bands: { grade: string; description: string; minimumPercent: number; maximumPercent: number }[],
+) {
   return apiRequest<{ message: string }>("/api/results/academic-years/grading-bands", {
-    method: "PUT", headers: { Authorization: `Bearer ${token}` }, body: JSON.stringify({ academicYearId, bands }),
+    method: "PUT",
+    headers: { Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ academicYearId, bands }),
   });
 }
 
-export function saveExamComponents(token: string, examSubjectId: number, components: { name: string; maxMarks: number; weightPercent: number }[]) {
+export function saveExamComponents(
+  token: string,
+  examSubjectId: number,
+  components: { name: string; maxMarks: number; weightPercent: number }[],
+) {
   return apiRequest<{ message: string }>(`/api/results/exam-subjects/${examSubjectId}/components`, {
-    method: "PUT", headers: { Authorization: `Bearer ${token}` }, body: JSON.stringify({ components }),
+    method: "PUT",
+    headers: { Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ components }),
   });
 }
 
-export function registerStudent(token: string, student: {
-  firstName: string;
-  lastName: string;
-  gender: "male" | "female" | "other";
-  admissionDate: string;
-  dateOfBirth?: string;
-  academicYearId: number;
-  classId: number;
-}) {
-  return apiRequest<{ message: string; studentId: number; admissionNumber: string; smdsCode: string; pin: string }>("/api/results/students", {
-    method: "POST", headers: { Authorization: `Bearer ${token}` }, body: JSON.stringify(student),
+export function registerStudent(
+  token: string,
+  student: {
+    firstName: string;
+    lastName: string;
+    gender: "male" | "female" | "other";
+    admissionDate: string;
+    dateOfBirth?: string;
+    academicYearId: number;
+    classId: number;
+  },
+) {
+  return apiRequest<{
+    message: string;
+    studentId: number;
+    admissionNumber: string;
+    smdsCode: string;
+    pin: string;
+  }>("/api/results/students", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+    body: JSON.stringify(student),
   });
 }
 
@@ -644,7 +769,12 @@ export function saveMarks(
   payload: {
     examSubjectId: number;
     submit?: boolean;
-    entries: { studentId: number; score: number | null; componentScores?: Record<number, number>; remarks?: string | null }[];
+    entries: {
+      studentId: number;
+      score: number | null;
+      componentScores?: Record<number, number>;
+      remarks?: string | null;
+    }[];
   },
 ) {
   return apiRequest<{ message: string; status: "draft" | "submitted" }>("/api/teacher/marks", {

@@ -1,6 +1,6 @@
-import bcrypt from 'bcryptjs';
-import { z } from 'zod';
-import { collection, getRoles, nextId, writeAudit } from '../config/mongo-store.js';
+import bcrypt from "bcryptjs";
+import { z } from "zod";
+import { collection, getRoles, nextId, writeAudit } from "../config/mongo-store.js";
 
 const createUserSchema = z.object({
   fullName: z.string().trim().min(2).max(160),
@@ -10,15 +10,15 @@ const createUserSchema = z.object({
   role: z.string().trim().min(1).max(40),
 });
 
-const privilegedRoles = ['super_admin', 'school_admin'];
+const privilegedRoles = ["super_admin", "school_admin"];
 
 export async function listUsers(req, res, next) {
   try {
-    const canSeePrivilegedUsers = req.auth.roles.includes('super_admin');
+    const canSeePrivilegedUsers = req.auth.roles.includes("super_admin");
     const [users, links, allRoles] = await Promise.all([
-      collection('users').find({}).sort({ created_at: -1, id: -1 }).toArray(),
-      collection('user_roles').find({}).toArray(),
-      collection('roles').find({}).sort({ name: 1 }).toArray(),
+      collection("users").find({}).sort({ created_at: -1, id: -1 }).toArray(),
+      collection("user_roles").find({}).toArray(),
+      collection("roles").find({}).sort({ name: 1 }).toArray(),
     ]);
     const rolesById = new Map(allRoles.map((role) => [role.id, role.name]));
     const linksByUser = new Map();
@@ -29,9 +29,14 @@ export async function listUsers(req, res, next) {
       names.push(roleName);
       linksByUser.set(link.user_id, names);
     }
-    const visibleUsers = users.filter((user) => canSeePrivilegedUsers ||
-      !(linksByUser.get(user.id) ?? []).some((role) => privilegedRoles.includes(role)));
-    const visibleRoles = allRoles.filter((role) => canSeePrivilegedUsers || !privilegedRoles.includes(role.name));
+    const visibleUsers = users.filter(
+      (user) =>
+        canSeePrivilegedUsers ||
+        !(linksByUser.get(user.id) ?? []).some((role) => privilegedRoles.includes(role)),
+    );
+    const visibleRoles = allRoles.filter(
+      (role) => canSeePrivilegedUsers || !privilegedRoles.includes(role.name),
+    );
     return res.json({
       users: visibleUsers.map((user) => ({
         id: user.id,
@@ -52,7 +57,9 @@ export async function listUsers(req, res, next) {
 export async function createUser(req, res, next) {
   const parsed = createUserSchema.safeParse(req.body);
   if (!parsed.success) {
-    return res.status(400).json({ message: 'Enter a name, valid email, role, and a password of at least 12 characters.' });
+    return res.status(400).json({
+      message: "Enter a name, valid email, role, and a password of at least 12 characters.",
+    });
   }
 
   const data = {
@@ -60,21 +67,23 @@ export async function createUser(req, res, next) {
     email: parsed.data.email.toLowerCase(),
     phone: parsed.data.phone?.trim() || null,
   };
-  const canAssignPrivilegedRole = req.auth.roles.includes('super_admin');
+  const canAssignPrivilegedRole = req.auth.roles.includes("super_admin");
   if (!canAssignPrivilegedRole && privilegedRoles.includes(data.role)) {
-    return res.status(403).json({ message: 'Only a master administrator can assign administrator roles.' });
+    return res
+      .status(403)
+      .json({ message: "Only a master administrator can assign administrator roles." });
   }
 
   try {
-    const role = await collection('roles').findOne({ name: data.role });
-    if (!role) return res.status(400).json({ message: 'Select a valid role.' });
-    if (await collection('users').findOne({ email: data.email })) {
-      return res.status(409).json({ message: 'An account with this email already exists.' });
+    const role = await collection("roles").findOne({ name: data.role });
+    if (!role) return res.status(400).json({ message: "Select a valid role." });
+    if (await collection("users").findOne({ email: data.email })) {
+      return res.status(409).json({ message: "An account with this email already exists." });
     }
 
-    const id = await nextId('users');
+    const id = await nextId("users");
     const now = new Date();
-    await collection('users').insertOne({
+    await collection("users").insertOne({
       _id: id,
       id,
       full_name: data.fullName,
@@ -86,22 +95,35 @@ export async function createUser(req, res, next) {
       created_at: now,
       updated_at: now,
     });
-    const userRoleId = await nextId('user_roles');
-    await collection('user_roles').insertOne({ _id: userRoleId, id: userRoleId, user_id: id, role_id: role.id });
+    const userRoleId = await nextId("user_roles");
+    await collection("user_roles").insertOne({
+      _id: userRoleId,
+      id: userRoleId,
+      user_id: id,
+      role_id: role.id,
+    });
     await writeAudit({
       userId: req.auth.userId,
-      action: 'admin_user_created',
-      entityType: 'user',
+      action: "admin_user_created",
+      entityType: "user",
       entityId: id,
       details: { role: data.role, email: data.email },
       ipAddress: req.ip,
     });
     return res.status(201).json({
-      user: { id, fullName: data.fullName, email: data.email, phone: data.phone, isActive: true, roles: [data.role] },
-      message: 'User account created.',
+      user: {
+        id,
+        fullName: data.fullName,
+        email: data.email,
+        phone: data.phone,
+        isActive: true,
+        roles: [data.role],
+      },
+      message: "User account created.",
     });
   } catch (error) {
-    if (error.code === 11000) return res.status(409).json({ message: 'An account with this email already exists.' });
+    if (error.code === 11000)
+      return res.status(409).json({ message: "An account with this email already exists." });
     return next(error);
   }
 }

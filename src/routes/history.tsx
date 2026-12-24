@@ -7,14 +7,27 @@ export const Route = createFileRoute("/history")({
 });
 
 const timeline = [
-  ["Early learning", "Children begin building confidence, language, curiosity and early numeracy in baby class."],
-  ["Growing together", "Learners develop a strong foundation through primary education and supportive guidance."],
-  ["Primary Six", "The school prepares learners for their next step with knowledge, confidence and care."],
+  [
+    "Early learning",
+    "Children begin building confidence, language, curiosity and early numeracy in baby class.",
+  ],
+  [
+    "Growing together",
+    "Learners develop a strong foundation through primary education and supportive guidance.",
+  ],
+  [
+    "Primary Six",
+    "The school prepares learners for their next step with knowledge, confidence and care.",
+  ],
 ];
 
 function History() {
   return (
-    <PageShell eyebrow="Our school" title="A learning journey for every child" intro="Ruhuha Green Star School is part of the Ruhuha community, serving children from baby class through Primary Six.">
+    <PageShell
+      eyebrow="Our school"
+      title="A learning journey for every child"
+      intro="Ruhuha Green Star School is part of the Ruhuha community, serving children from baby class through Primary Six."
+    >
       <ol className="relative max-w-3xl border-l pl-8">
         {timeline.map(([y, t]) => (
           <li key={y} className="mb-10">

@@ -17,14 +17,25 @@ const team: [string, string][] = [
 
 function Leadership() {
   return (
-    <PageShell eyebrow="Leadership" title="The team behind our school" intro="Experienced educators committed to every student's success.">
+    <PageShell
+      eyebrow="Leadership"
+      title="The team behind our school"
+      intro="Experienced educators committed to every student's success."
+    >
       <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
         {team.map(([n, r]) => (
           <Card key={n} className="flex items-center gap-4">
             <span className="grid h-14 w-14 shrink-0 place-items-center rounded-2xl bg-accent-soft font-display text-xl text-accent">
-              {n.split(" ").slice(-2).map((p) => p[0] ?? "").join("")}
+              {n
+                .split(" ")
+                .slice(-2)
+                .map((p) => p[0] ?? "")
+                .join("")}
             </span>
-            <div><div className="font-semibold">{n}</div><div className="text-sm text-muted-foreground">{r}</div></div>
+            <div>
+              <div className="font-semibold">{n}</div>
+              <div className="text-sm text-muted-foreground">{r}</div>
+            </div>
           </Card>
         ))}
       </div>

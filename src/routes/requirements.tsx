@@ -8,9 +8,27 @@ export const Route = createFileRoute("/requirements")({
 });
 
 const groups = [
-  { h: "Early learning", items: ["Ask the school which early learning classes have places.", "Contact the school to confirm age and registration details."] },
-  { h: "Primary classes", items: ["Share the learner’s latest school report, if available.", "Ask the school which class is appropriate for your child."] },
-  { h: "Preparing to apply", items: ["Contact the school for the current document list.", "Confirm dates and registration steps with the school office."] },
+  {
+    h: "Early learning",
+    items: [
+      "Ask the school which early learning classes have places.",
+      "Contact the school to confirm age and registration details.",
+    ],
+  },
+  {
+    h: "Primary classes",
+    items: [
+      "Share the learner’s latest school report, if available.",
+      "Ask the school which class is appropriate for your child.",
+    ],
+  },
+  {
+    h: "Preparing to apply",
+    items: [
+      "Contact the school for the current document list.",
+      "Confirm dates and registration steps with the school office.",
+    ],
+  },
 ];
 
 function Requirements() {
@@ -21,12 +39,19 @@ function Requirements() {
           <Card key={g.h}>
             <h2 className="text-2xl">{g.h}</h2>
             <ul className="mt-4 space-y-3 text-sm">
-              {g.items.map((i) => <li key={i} className="flex gap-2"><FileCheck2 className="h-4 w-4 shrink-0 text-accent" />{i}</li>)}
+              {g.items.map((i) => (
+                <li key={i} className="flex gap-2">
+                  <FileCheck2 className="h-4 w-4 shrink-0 text-accent" />
+                  {i}
+                </li>
+              ))}
             </ul>
           </Card>
         ))}
       </div>
-      <Link to="/admissions" className={`${btnCls} mt-10`}>Start your inquiry</Link>
+      <Link to="/admissions" className={`${btnCls} mt-10`}>
+        Start your inquiry
+      </Link>
     </PageShell>
   );
 }

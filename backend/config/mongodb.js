@@ -1,12 +1,12 @@
-import mongoose from 'mongoose';
+import mongoose from "mongoose";
 
 export async function connectMongoDB(uri = process.env.MONGODB_URI) {
   if (!uri) {
-    throw new Error('Missing required environment variable: MONGODB_URI');
+    throw new Error("Missing required environment variable: MONGODB_URI");
   }
 
   await mongoose.connect(uri, {
-    serverSelectionTimeoutMS: 10000
+    serverSelectionTimeoutMS: 10000,
   });
   return mongoose.connection;
 }

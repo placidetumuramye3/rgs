@@ -1,11 +1,7 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 
-import {
-  clearBackendToken,
-  getBackendToken,
-  logoutFromBackend,
-} from "@/lib/backend-api";
+import { clearBackendToken, getBackendToken, logoutFromBackend } from "@/lib/backend-api";
 
 /**
  * Signs out in the order that keeps protected state from leaking: stop

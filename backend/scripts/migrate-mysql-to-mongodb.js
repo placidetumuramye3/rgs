@@ -1,9 +1,9 @@
-import 'dotenv/config';
-import mysql from 'mysql2/promise';
-import mongoose from 'mongoose';
+import "dotenv/config";
+import mysql from "mysql2/promise";
+import mongoose from "mongoose";
 
 function quoteIdentifier(identifier) {
-  return `\`${identifier.replaceAll('`', '``')}\``;
+  return `\`${identifier.replaceAll("`", "``")}\``;
 }
 
 function getTableName(row) {
@@ -14,15 +14,13 @@ function getMongoId(row, primaryKeyColumns) {
   if (primaryKeyColumns.length === 1) {
     return row[primaryKeyColumns[0]];
   }
-  return primaryKeyColumns
-    .map((column) => `${column}=${JSON.stringify(row[column])}`)
-    .join('|');
+  return primaryKeyColumns.map((column) => `${column}=${JSON.stringify(row[column])}`).join("|");
 }
 
 async function migrateTable(mysqlConnection, tableName) {
   const identifier = quoteIdentifier(tableName);
   const [primaryKeyRows] = await mysqlConnection.query(
-    `SHOW KEYS FROM ${identifier} WHERE Key_name = 'PRIMARY'`
+    `SHOW KEYS FROM ${identifier} WHERE Key_name = 'PRIMARY'`,
   );
   const primaryKeyColumns = primaryKeyRows
     .sort((left, right) => left.Seq_in_index - right.Seq_in_index)
@@ -42,8 +40,8 @@ async function migrateTable(mysqlConnection, tableName) {
         updateOne: {
           filter: { _id: getMongoId(document, primaryKeyColumns) },
           update: { $set: document },
-          upsert: true
-        }
+          upsert: true,
+        },
       };
     });
     if (batch.length) {
@@ -60,27 +58,27 @@ const mysqlConnection = await mysql.createConnection({
   user: process.env.DB_USER,
   password: process.env.DB_PASSWORD,
   database: process.env.DB_NAME,
-  timezone: 'Z'
+  timezone: "Z",
 });
 
 try {
   if (!process.env.MONGODB_URI) {
-    throw new Error('Set MONGODB_URI in backend/.env before running this migration.');
+    throw new Error("Set MONGODB_URI in backend/.env before running this migration.");
   }
 
   await mongoose.connect(process.env.MONGODB_URI, {
-    serverSelectionTimeoutMS: 10000
+    serverSelectionTimeoutMS: 10000,
   });
 
-  const [tableRows] = await mysqlConnection.query('SHOW TABLES');
+  const [tableRows] = await mysqlConnection.query("SHOW TABLES");
   for (const row of tableRows) {
     const tableName = getTableName(row);
     const count = await migrateTable(mysqlConnection, tableName);
     console.log(`Migrated ${count} rows from ${tableName}.`);
   }
-  console.log('✅ MySQL data copied to MongoDB. Source MySQL data was not modified.');
+  console.log("✅ MySQL data copied to MongoDB. Source MySQL data was not modified.");
 } catch (error) {
-  console.error('❌ MySQL-to-MongoDB migration failed:', error.message);
+  console.error("❌ MySQL-to-MongoDB migration failed:", error.message);
   process.exitCode = 1;
 } finally {
   await mysqlConnection.end();

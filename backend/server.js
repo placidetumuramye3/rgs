@@ -1,17 +1,17 @@
-import 'dotenv/config';
-import { app } from './app.js';
-import { connectMongoDB, disconnectMongoDB } from './config/mongodb.js';
-import { ensureMongoIndexes } from './config/mongo-store.js';
+import "dotenv/config";
+import { app } from "./app.js";
+import { connectMongoDB, disconnectMongoDB } from "./config/mongodb.js";
+import { ensureMongoIndexes } from "./config/mongo-store.js";
 
 const port = Number(process.env.PORT || 5000);
 
 try {
   if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
-    throw new Error('JWT_SECRET must be configured with at least 32 characters.');
+    throw new Error("JWT_SECRET must be configured with at least 32 characters.");
   }
   await connectMongoDB();
   await ensureMongoIndexes();
-  console.log('✅ MongoDB connection established.');
+  console.log("✅ MongoDB connection established.");
 
   const server = app.listen(port, () => {
     console.log(`🚀 School API running at http://localhost:${port}`);
@@ -25,10 +25,10 @@ try {
     });
   }
 
-  process.on('SIGINT', () => shutdown('SIGINT'));
-  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on("SIGINT", () => shutdown("SIGINT"));
+  process.on("SIGTERM", () => shutdown("SIGTERM"));
 } catch (error) {
-  console.error('❌ Backend startup failed:', error.message);
+  console.error("❌ Backend startup failed:", error.message);
   await disconnectMongoDB();
   process.exit(1);
 }

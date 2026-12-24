@@ -192,9 +192,18 @@ export function seo(title: string, description: string) {
 
 export function Logo({ onImage = false }: { onImage?: boolean }) {
   return (
-    <Link to="/" className={`home-brand${onImage ? " text-on-image" : ""}`} aria-label="Ruhuha Green Star School home">
-      <span className="home-crest"><GraduationCap /></span>
-      <span><strong>RUHUHA</strong><small>GREEN STAR SCHOOL</small></span>
+    <Link
+      to="/"
+      className={`home-brand${onImage ? " text-on-image" : ""}`}
+      aria-label="Ruhuha Green Star School home"
+    >
+      <span className="home-crest">
+        <GraduationCap />
+      </span>
+      <span>
+        <strong>RUHUHA</strong>
+        <small>GREEN STAR SCHOOL</small>
+      </span>
     </Link>
   );
 }
@@ -203,39 +212,83 @@ export function SiteNav() {
   const [open, setOpen] = useState(false);
   return (
     <Localized>
-    <>
-      <div className="home-utility">
-        <div className="home-container home-utility-inner">
-          <span><MapPin size={12} /> Ruhuha Village, Gatsibo, Rwanda</span>
-          <span><Link to="/news">News & updates</Link><Link to="/downloads">Downloads</Link><Link to="/auth">Parent & student portal <ArrowUpRight size={12} /></Link></span>
-        </div>
-      </div>
-      <header className="home-header">
-        <nav className="home-nav home-container flex-wrap items-center justify-between" aria-label="Main navigation">
-          <Logo />
-          <ul className="home-desktop-nav">
-            {navLinks.map(({ to, label }) => (
-              <li key={to}><Link to={to} className="opacity-80 transition hover:opacity-100" activeProps={{ className: "site-nav-active" }}>{label}</Link></li>
-            ))}
-          </ul>
-          <div className="flex items-center gap-2">
-            <LanguageSelector className="text-xs" />
-            <Link to="/admissions" className="home-button home-button-gold nav-apply">Apply now <ArrowUpRight size={14} /></Link>
-            <button type="button" className="home-menu-toggle" aria-label={open ? "Close navigation menu" : "Open navigation menu"} aria-expanded={open} aria-controls="mobile-navigation" onClick={() => setOpen(!open)}>
-              {open ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-            </button>
+      <>
+        <div className="home-utility">
+          <div className="home-container home-utility-inner">
+            <span>
+              <MapPin size={12} /> Ruhuha Village, Gatsibo, Rwanda
+            </span>
+            <span>
+              <Link to="/news">News & updates</Link>
+              <Link to="/downloads">Downloads</Link>
+              <Link to="/auth">
+                Parent & student portal <ArrowUpRight size={12} />
+              </Link>
+            </span>
           </div>
-          {open && (
-            <ul id="mobile-navigation" className="home-mobile-nav">
+        </div>
+        <header className="home-header">
+          <nav
+            className="home-nav home-container flex-wrap items-center justify-between"
+            aria-label="Main navigation"
+          >
+            <Logo />
+            <ul className="home-desktop-nav">
               {navLinks.map(({ to, label }) => (
-                <li key={to}><Link to={to} onClick={() => setOpen(false)} activeProps={{ className: "site-nav-active" }}>{label}</Link></li>
+                <li key={to}>
+                  <Link
+                    to={to}
+                    className="opacity-80 transition hover:opacity-100"
+                    activeProps={{ className: "site-nav-active" }}
+                  >
+                    {label}
+                  </Link>
+                </li>
               ))}
-              <li><Link to="/admissions" className="home-button home-button-gold" onClick={() => setOpen(false)}>Apply now <ArrowUpRight size={14} /></Link></li>
             </ul>
-          )}
-        </nav>
-      </header>
-    </>
+            <div className="flex items-center gap-2">
+              <LanguageSelector className="text-xs" />
+              <Link to="/admissions" className="home-button home-button-gold nav-apply">
+                Apply now <ArrowUpRight size={14} />
+              </Link>
+              <button
+                type="button"
+                className="home-menu-toggle"
+                aria-label={open ? "Close navigation menu" : "Open navigation menu"}
+                aria-expanded={open}
+                aria-controls="mobile-navigation"
+                onClick={() => setOpen(!open)}
+              >
+                {open ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+              </button>
+            </div>
+            {open && (
+              <ul id="mobile-navigation" className="home-mobile-nav">
+                {navLinks.map(({ to, label }) => (
+                  <li key={to}>
+                    <Link
+                      to={to}
+                      onClick={() => setOpen(false)}
+                      activeProps={{ className: "site-nav-active" }}
+                    >
+                      {label}
+                    </Link>
+                  </li>
+                ))}
+                <li>
+                  <Link
+                    to="/admissions"
+                    className="home-button home-button-gold"
+                    onClick={() => setOpen(false)}
+                  >
+                    Apply now <ArrowUpRight size={14} />
+                  </Link>
+                </li>
+              </ul>
+            )}
+          </nav>
+        </header>
+      </>
     </Localized>
   );
 }
@@ -273,41 +326,44 @@ const footerCols = [
 export function SiteFooter() {
   return (
     <Localized>
-    <footer id="contact" className="home-footer">
-      <div className="home-container site-footer-grid">
-        <div className="md:col-span-2">
-          <Logo />
-          <p className="mt-4 max-w-xs text-sm text-muted-foreground">
-            A welcoming school helping children build strong foundations for learning and life.
-          </p>
-          <ul className="mt-5 space-y-2 text-sm text-muted-foreground">
-            <li className="flex items-center gap-2">
-              <MapPin className="h-4 w-4" /> Ruhuha Village, Kabarore Sector, Gatsibo District, Eastern Province
-            </li>
-          </ul>
-          <Link to="/auth" className="home-text-link mt-5">Parent & student portal <ArrowUpRight size={14} /></Link>
-        </div>
-        {footerCols.map((c) => (
-          <div key={c.h} className="home-footer-links">
-            <h3>{c.h}</h3>
-            <ul className="mt-4 space-y-2 text-sm text-muted-foreground">
-              {c.l.map(([to, label]) => (
-                <li key={to}>
-                  <Link to={to} className="hover:text-foreground">
-                    {label}
-                  </Link>
-                </li>
-              ))}
+      <footer id="contact" className="home-footer">
+        <div className="home-container site-footer-grid">
+          <div className="md:col-span-2">
+            <Logo />
+            <p className="mt-4 max-w-xs text-sm text-muted-foreground">
+              A welcoming school helping children build strong foundations for learning and life.
+            </p>
+            <ul className="mt-5 space-y-2 text-sm text-muted-foreground">
+              <li className="flex items-center gap-2">
+                <MapPin className="h-4 w-4" /> Ruhuha Village, Kabarore Sector, Gatsibo District,
+                Eastern Province
+              </li>
             </ul>
+            <Link to="/auth" className="home-text-link mt-5">
+              Parent & student portal <ArrowUpRight size={14} />
+            </Link>
           </div>
-        ))}
-      </div>
-      <div className="home-container home-footer-bottom">
-        <span>© {new Date().getFullYear()} Ruhuha Green Star School. All rights reserved.</span>
-        <Link to="/privacy">Privacy policy</Link>
-        <span>Knowledge. Character. Possibility.</span>
-      </div>
-    </footer>
+          {footerCols.map((c) => (
+            <div key={c.h} className="home-footer-links">
+              <h3>{c.h}</h3>
+              <ul className="mt-4 space-y-2 text-sm text-muted-foreground">
+                {c.l.map(([to, label]) => (
+                  <li key={to}>
+                    <Link to={to} className="hover:text-foreground">
+                      {label}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+        <div className="home-container home-footer-bottom">
+          <span>© {new Date().getFullYear()} Ruhuha Green Star School. All rights reserved.</span>
+          <Link to="/privacy">Privacy policy</Link>
+          <span>Knowledge. Character. Possibility.</span>
+        </div>
+      </footer>
     </Localized>
   );
 }
@@ -332,14 +388,16 @@ export function PageShell({
         className="site-page-hero"
       >
         <Localized>
-        <header className="home-container site-page-heading">
-          <p className="home-eyebrow">{eyebrow}</p>
-          <h1>{title}</h1>
-          {intro && <p className="site-page-intro">{intro}</p>}
-        </header>
+          <header className="home-container site-page-heading">
+            <p className="home-eyebrow">{eyebrow}</p>
+            <h1>{title}</h1>
+            {intro && <p className="site-page-intro">{intro}</p>}
+          </header>
         </Localized>
       </HeroSlideshow>
-      <main id="main-content" className="home-container site-page-content"><Localized>{children}</Localized></main>
+      <main id="main-content" className="home-container site-page-content">
+        <Localized>{children}</Localized>
+      </main>
       <SiteFooter />
     </div>
   );
@@ -357,5 +415,4 @@ export function Card({ children, className = "" }: { children: ReactNode; classN
 
 export const inputCls =
   "w-full rounded-sm border bg-card px-4 py-3 text-sm outline-none transition focus:border-ring focus:ring-2 focus:ring-ring/20";
-export const btnCls =
-  "home-button home-button-gold";
+export const btnCls = "home-button home-button-gold";
