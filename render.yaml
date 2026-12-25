@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: rgs-11
+    runtime: node
+    plan: free
+    buildCommand: NITRO_PRESET=node-server npm ci && NITRO_PRESET=node-server npm run build
+    startCommand: node .output/server/index.mjs
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: 22
