@@ -2,6 +2,7 @@ import "dotenv/config";
 import { app } from "./app.js";
 import { connectMongoDB, disconnectMongoDB } from "./config/mongodb.js";
 import { ensureMongoIndexes } from "./config/mongo-store.js";
+import { bootstrapAdmin } from "./services/admin-bootstrap.js";
 
 const PORT = Number(process.env.PORT) || 5000;
 const HOST = "0.0.0.0";
@@ -13,6 +14,11 @@ try {
   await connectMongoDB();
   await ensureMongoIndexes();
   console.log("✅ MongoDB connection established.");
+
+  if (process.env.BOOTSTRAP_ADMIN_SYNC?.trim().toLowerCase() === "true") {
+    console.log("BOOTSTRAP_ADMIN_SYNC is enabled; synchronizing the bootstrap administrator.");
+    await bootstrapAdmin({ syncExisting: true });
+  }
 
   const server = app.listen(PORT, HOST, () => {
     console.log(`Server listening on http://${HOST}:${PORT}`);

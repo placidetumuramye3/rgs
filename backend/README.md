@@ -17,7 +17,11 @@ The API creates the indexes it needs on startup. Check `GET /api/health` after s
 
 ## Admin bootstrap
 
-Set `BOOTSTRAP_ADMIN_NAME`, `BOOTSTRAP_ADMIN_EMAIL`, and a password of at least 12 characters in `.env`, then run `npm run create-admin`. The `roles` collection must already contain a `super_admin` role. Remove the bootstrap values after the one-time setup.
+Set `BOOTSTRAP_ADMIN_NAME`, `BOOTSTRAP_ADMIN_EMAIL`, and a password of at least 12 characters in `backend/.env`, then run `npm run create-admin` from the `backend/` directory. This standalone command loads `.env` and reports the target MongoDB database; starting the API server does not create an administrator. The `roles` collection must already contain a `super_admin` role.
+
+By default, an existing account with that email is left unchanged and the command exits with an explanation. To intentionally update that account's name and password and ensure it has the `super_admin` role, run `npm run create-admin -- --sync-existing`.
+
+If you cannot run the command locally, set `BOOTSTRAP_ADMIN_SYNC=true` in the backend service's Render environment and deploy/restart the service. On startup, it creates or updates the account using the configured `BOOTSTRAP_ADMIN_*` values. Remove `BOOTSTRAP_ADMIN_SYNC` (or set it to `false`) immediately after a successful sync; while enabled, every restart reapplies the configured password. Remove the bootstrap values after the one-time setup as well.
 
 ## Importing existing MySQL data
 
